@@ -1,19 +1,26 @@
-# Implementation status
+# 구현 상태 — 0.3.0
 
-## Implemented in this starter
-- C++20 / Qt 6 project configuration
-- Main desktop dashboard
-- Persistent user settings
-- Default voice preferences
-- Provider and adapter interface contracts
+## 구현됨
+- Qt 6 대시보드 UI 및 QSettings 설정 저장
+- 언어/음성 설정 항목
+- 예시 문장 표시 및 화면 초기화
+- Qt Multimedia 기반 마이크 장치 열거/선택/캡처 시작/중지
+- 마이크 입력 레벨 및 캡처 용량/시간 표시
+- GitHub Actions Windows x64 빌드 및 Qt 런타임 배포
 
-## Not implemented yet
-- Actual microphone capture and audio playback
-- Cloud orchestrator and provider clients
-- Speech recognition, translation, TTS
-- Speaker diarization and voice adaptation
-- TDLib authentication and native voice-note transport
-- Windows app/browser/virtual audio adapters
-- Installer and packaged runtime
+## 미구현
+- STT/VAD, 번역 엔진, TTS
+- 화자 분리 및 원 화자 음성 특성 변환
+- 실시간 스트리밍 파이프라인/동기화/지연 최적화
+- Telegram TDLib 및 다른 앱 어댑터
 
-No placeholder is reported as a working AI feature.
+## 안전 및 개인정보
+- 마이크 캡처는 사용자가 직접 시작해야 함
+- 마이크 입력은 현재 레벨 미터 계산에만 사용하며 저장하거나 전송하지 않음
+- 자동 전송 설정은 기본 비활성화
+- STT/번역/TTS가 연결되지 않은 상태를 UI에서 명확히 표시
+
+## 검증 상태
+- 소스/워크플로 설정 업데이트 완료
+- 이 개발 컨테이너에는 Qt 6 개발 패키지가 없어 Windows 바이너리 컴파일 및 실기기 마이크 테스트는 아직 수행하지 못함
+- GitHub Actions에서 첫 Windows 빌드 후 장치 권한/장치별 포맷을 검증해야 함

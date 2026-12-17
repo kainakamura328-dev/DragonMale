@@ -42,6 +42,11 @@ $deployTool = Join-Path $qtPath 'bin\windeployqt.exe'
 if (-not (Test-Path $deployTool)) { throw "windeployqt를 찾지 못했습니다: $deployTool" }
 & $deployTool --release --no-translations (Join-Path $distDir 'DragonMale_Translate.exe')
 if ($LASTEXITCODE -ne 0) { throw 'Qt 런타임 배포에 실패했습니다.' }
+$multimediaPlugins = Join-Path $qtPath 'plugins\multimedia'
+if (-not (Test-Path $multimediaPlugins)) { throw "Qt Multimedia 플러그인을 찾지 못했습니다: $multimediaPlugins" }
+New-Item -ItemType Directory -Force (Join-Path $distDir 'plugins') | Out-Null
+Copy-Item $multimediaPlugins (Join-Path $distDir 'plugins') -Recurse -Force
+if (-not (Test-Path (Join-Path $distDir 'plugins\multimedia'))) { throw 'Qt Multimedia 플러그인 배포를 확인하지 못했습니다.' }
 
 Write-Host ''
 Write-Host '빌드 완료:' -ForegroundColor Green

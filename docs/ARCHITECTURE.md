@@ -1,9 +1,17 @@
-# Architecture
+# Architecture — 0.3.0
 
-- Cloud Orchestrator: dispatches and monitors specialist services; not in the real-time audio hot path.
-- Local Runtime Manager: owns queues, cancellation, resource limits, and safe fallback behavior.
-- STT / Translation / TTS: provider-agnostic interfaces.
-- Audio Engine: capture/playback abstraction.
-- Platform adapters: Telegram, Windows UI Automation, browser extension, virtual audio.
+- `ui/`: Qt dashboard, user-triggered microphone capture controls and meter
+- `audio/`: audio engine contracts and subsequent streaming pipeline implementation
+- `ai/`: provider-neutral STT/translation/TTS contracts
+- `adapters/`: app-specific integrations (Telegram TDLib planned)
+- `core/`: settings and application orchestration
 
-The UI currently exposes settings and status only. Provider implementations are intentionally not stubbed as successful.
+## Current microphone path
+
+Windows audio input device → Qt Multimedia `QAudioSource` → transient PCM buffers → local RMS input meter → buffer discarded.
+
+No audio is written to disk or sent to a service in this milestone. STT, translation, TTS, speaker diarization and network orchestration are not connected yet.
+
+## Planned next path
+
+Microphone capture → VAD/stream chunker → STT provider → context-aware translation → TTS provider → synchronized output. Each provider will be replaceable, and external transmission will require explicit user control.

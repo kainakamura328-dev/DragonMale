@@ -3,6 +3,19 @@
 #include "core/SettingsStore.h"
 
 #include <QCheckBox>
+#include <QAudioDevice>
+#include <QAudioFormat>
+#include <QAudioSource>
+#include <QIODevice>
+#include <QMediaDevices>
+#include <QProgressBar>
+#include <QTimer>
+#include <QElapsedTimer>
+#include <QStyle>
+#include <QByteArray>
+#include <QtGlobal>
+#include <cmath>
+#include <cstring>
 #include <QComboBox>
 #include <QDoubleSpinBox>
 #include <QFormLayout>
@@ -34,13 +47,29 @@ QLabel *makeCaption(const QString &text, QWidget *parent = nullptr)
 }
 
 MainWindow::MainWindow(QWidget *parent)
-    : QMainWindow(parent), controller_(new AppController(this))
+    : QMainWindow(parent), controller_(new AppController(this)), audioTimer_(new QTimer(this)), mediaDevices_(new QMediaDevices(this))
 {
     setWindowTitle("DragonMale Translate");
-    setMinimumSize(980, 680);
-    resize(1320, 860);
+    setMinimumSize(1020, 760);
+    resize(1320, 920);
     buildUi();
     loadSettings();
+    audioTimer_->setInterval(250);
+    connect(audioTimer_, &QTimer::timeout, this, [this] {
+        if (audioSource_ && audioSource_->state() == QtAudio::ActiveState) {
+            const qint64 seconds = audioElapsed_.elapsed() / 1000;
+            micDuration_->setText(QString("캡처 시간 %1:%2 · %3 KB 수신")
+                .arg(seconds / 60, 2, 10, QLatin1Char('0'))
+                .arg(seconds % 60, 2, 10, QLatin1Char('0'))
+                .arg(capturedBytes_ / 1024));
+        }
+    });
+    connect(mediaDevices_, &QMediaDevices::audioInputsChanged, this, [this] { refreshAudioDevices(); });
+} 
+
+MainWindow::~MainWindow()
+{
+    stopMicrophone();
 }
 
 void MainWindow::buildUi()
@@ -68,6 +97,8 @@ void MainWindow::buildUi()
         QPushButton#nav:checked { background: #1b3449; color: #69e2d0; border-left: 3px solid #38cbb5; }
         QComboBox, QDoubleSpinBox { background: #0d192a; color: #e7eef9; border: 1px solid #30425d; border-radius: 8px; padding: 8px; min-height: 20px; }
         QComboBox QAbstractItemView { background: #142238; color: #e7eef9; selection-background-color: #1e796f; }
+        QProgressBar { background:#0d192a; border:1px solid #30425d; border-radius:6px; min-height:14px; text-align:center; }
+        QProgressBar::chunk { background:#20bda8; border-radius:5px; }
         QTextEdit { background: #0d192a; color: #e9f1fb; border: 1px solid #2a3c56; border-radius: 10px; padding: 12px; selection-background-color: #226e6b; }
         QCheckBox { color: #c4d0e1; spacing: 8px; }
         QCheckBox::indicator { width: 17px; height: 17px; }
@@ -126,12 +157,12 @@ void MainWindow::buildUi()
     auto *sideInfoLayout = new QVBoxLayout(sideInfo);
     sideInfoLayout->setContentsMargins(13, 13, 13, 13);
     auto *sideInfoTitle = new QLabel("현재 실행 모드"); sideInfoTitle->setObjectName("sectionTitle");
-    auto *sideInfoValue = new QLabel("화면 미리보기"); sideInfoValue->setObjectName("pill");
-    auto *sideInfoText = makeCaption("실제 AI 엔진은 아직 연결되지 않았습니다.");
+    auto *sideInfoValue = new QLabel("마이크 테스트 가능"); sideInfoValue->setObjectName("pill");
+    auto *sideInfoText = makeCaption("마이크 입력을 확인할 수 있습니다. STT·번역·TTS는 다음 개발 단계입니다.");
     sideInfoText->setWordWrap(true);
     sideInfoLayout->addWidget(sideInfoTitle); sideInfoLayout->addWidget(sideInfoValue); sideInfoLayout->addWidget(sideInfoText);
     sideLayout->addWidget(sideInfo);
-    auto *version = makeCaption("VERSION 0.2.0  •  WINDOWS 11");
+    auto *version = makeCaption("VERSION 0.3.0  •  WINDOWS 11");
     sideLayout->addWidget(version);
 
     rootLayout->addWidget(sidebar);
@@ -183,6 +214,37 @@ void MainWindow::buildUi()
     languageLayout->addWidget(languageLabel); languageLayout->addStretch();
     languageLayout->addWidget(inputLanguage_); languageLayout->addWidget(arrow); languageLayout->addWidget(outputLanguage_);
     mainLayout->addWidget(languageCard);
+
+    // Real microphone capture and input monitor
+    auto *micCard = makeCard(content);
+    auto *micLayout = new QVBoxLayout(micCard);
+    micLayout->setContentsMargins(17, 12, 17, 12);
+    auto *micHeader = new QHBoxLayout;
+    auto *micTitle = new QLabel("마이크 입력 모니터"); micTitle->setObjectName("sectionTitle");
+    micStatus_ = new QLabel("●  마이크 대기"); micStatus_->setObjectName("mutedPill");
+    micHeader->addWidget(micTitle); micHeader->addStretch(); micHeader->addWidget(micStatus_);
+    micLayout->addLayout(micHeader);
+    auto *micControls = new QHBoxLayout;
+    audioDevice_ = new QComboBox;
+    audioDevice_->setMinimumWidth(280);
+    audioDevice_->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+    auto *refreshMicButton = new QPushButton("장치 새로고침");
+    micStartButton_ = new QPushButton("마이크 시작"); micStartButton_->setObjectName("primary");
+    micStopButton_ = new QPushButton("중지"); micStopButton_->setEnabled(false);
+    micControls->addWidget(makeCaption("입력 장치")); micControls->addWidget(audioDevice_, 1);
+    micControls->addWidget(refreshMicButton); micControls->addWidget(micStartButton_); micControls->addWidget(micStopButton_);
+    micLayout->addLayout(micControls);
+    auto *meterRow = new QHBoxLayout;
+    meterRow->addWidget(makeCaption("입력 레벨"));
+    audioLevel_ = new QProgressBar; audioLevel_->setRange(0, 100); audioLevel_->setValue(0); audioLevel_->setTextVisible(false);
+    micDuration_ = makeCaption("캡처 시간 00:00 · 0 KB 수신");
+    meterRow->addWidget(audioLevel_, 1); meterRow->addWidget(micDuration_);
+    micLayout->addLayout(meterRow);
+    mainLayout->addWidget(micCard);
+    refreshAudioDevices();
+    connect(refreshMicButton, &QPushButton::clicked, this, &MainWindow::refreshAudioDevices);
+    connect(micStartButton_, &QPushButton::clicked, this, &MainWindow::startMicrophone);
+    connect(micStopButton_, &QPushButton::clicked, this, &MainWindow::stopMicrophone);
 
     // Transcript panes
     auto *transcriptRow = new QHBoxLayout;
@@ -251,13 +313,14 @@ void MainWindow::buildUi()
 
     rootLayout->addWidget(content, 1);
     setCentralWidget(root);
-    statusBar()->showMessage("화면 미리보기 모드 · 실제 STT / 번역 / TTS 엔진은 아직 연결되지 않았습니다.");
+    statusBar()->showMessage("마이크 캡처 테스트 가능 · STT / 번역 / TTS 엔진은 아직 연결되지 않았습니다.");
 
     connect(startButton_, &QPushButton::clicked, this, [this] {
-        updateStatus("엔진 미연결 · 화면 미리보기 상태");
-        statusBar()->showMessage("연결 점검 결과: STT, 번역, TTS 제공자를 아직 설정하지 않았습니다.", 7000);
+        updateStatus("마이크 입력과 AI 엔진은 별도 상태입니다.");
+        statusBar()->showMessage("마이크는 위 입력 모니터에서 테스트할 수 있습니다. STT, 번역, TTS는 아직 연결되지 않았습니다.", 7000);
     });
     connect(stopButton_, &QPushButton::clicked, this, [this] {
+        stopMicrophone();
         sourceText_->clear();
         translatedText_->clear();
         updateStatus("●  엔진 연결 대기");
@@ -272,6 +335,167 @@ void MainWindow::buildUi()
         saveSettings();
         statusBar()->showMessage("설정을 저장했습니다.", 3000);
     });
+}
+
+void MainWindow::refreshAudioDevices()
+{
+    const QByteArray previousId = audioDevice_->currentData().toByteArray();
+    audioDevice_->clear();
+    const auto devices = QMediaDevices::audioInputs();
+    for (const auto &device : devices)
+        audioDevice_->addItem(device.description(), device.id());
+
+    if (devices.isEmpty()) {
+        audioDevice_->addItem("사용 가능한 마이크가 없습니다", QByteArray{});
+        audioDevice_->setEnabled(false);
+        micStartButton_->setEnabled(false);
+        micStatus_->setText("●  입력 장치 없음");
+        return;
+    }
+
+    audioDevice_->setEnabled(true);
+    micStartButton_->setEnabled(true);
+    int selected = audioDevice_->findData(previousId);
+    if (selected < 0) {
+        const auto defaultDevice = QMediaDevices::defaultAudioInput();
+        selected = audioDevice_->findData(defaultDevice.id());
+    }
+    audioDevice_->setCurrentIndex(qMax(0, selected));
+    micStatus_->setText(QString("●  %1개 장치 검색됨").arg(devices.size()));
+}
+
+void MainWindow::startMicrophone()
+{
+    if (audioSource_) return;
+    const QByteArray selectedId = audioDevice_->currentData().toByteArray();
+    QAudioDevice device;
+    bool found = false;
+    for (const auto &candidate : QMediaDevices::audioInputs()) {
+        if (candidate.id() == selectedId) {
+            device = candidate;
+            found = true;
+            break;
+        }
+    }
+    if (!found) {
+        statusBar()->showMessage("마이크 장치를 찾을 수 없습니다. 장치 목록을 새로고침하세요.", 6000);
+        return;
+    }
+
+    QAudioFormat format;
+    format.setSampleRate(16000);
+    format.setChannelCount(1);
+    format.setSampleFormat(QAudioFormat::Int16);
+    if (!device.isFormatSupported(format))
+        format = device.preferredFormat();
+    audioSampleFormat_ = format.sampleFormat();
+
+    audioSource_ = new QAudioSource(device, format, this);
+    audioSource_->setVolume(1.0);
+    audioInputDevice_ = audioSource_->start();
+    if (!audioInputDevice_) {
+        const QString error = QString("마이크 시작 실패 (오디오 오류 %1)").arg(static_cast<int>(audioSource_->error()));
+        delete audioSource_;
+        audioSource_ = nullptr;
+        statusBar()->showMessage(error, 7000);
+        micStatus_->setText("●  시작 실패");
+        return;
+    }
+
+    capturedBytes_ = 0;
+    audioElapsed_.start();
+    audioLevel_->setValue(0);
+    micStatus_->setText("●  마이크 입력 중");
+    micStatus_->setObjectName("pill");
+    micStatus_->style()->unpolish(micStatus_);
+    micStatus_->style()->polish(micStatus_);
+    micStartButton_->setEnabled(false);
+    audioDevice_->setEnabled(false);
+    micStopButton_->setEnabled(true);
+    connect(audioInputDevice_, &QIODevice::readyRead, this, [this] {
+        if (!audioInputDevice_) return;
+        const QByteArray data = audioInputDevice_->readAll();
+        capturedBytes_ += data.size();
+        updateAudioLevel(data);
+    });
+    connect(audioSource_, &QAudioSource::stateChanged, this, [this](QtAudio::State state) {
+        if (!audioSource_) return;
+        if (state == QtAudio::StoppedState && audioSource_->error() != QtAudio::NoError) {
+            statusBar()->showMessage("마이크 입력이 중단되었습니다. Windows 마이크 권한과 장치 상태를 확인하세요.", 7000);
+            stopMicrophone();
+        }
+    });
+    audioTimer_->start();
+    statusBar()->showMessage("마이크 입력을 시작했습니다. 음성 데이터는 현재 화면의 레벨 측정에만 사용되며 저장하거나 전송하지 않습니다.", 7000);
+}
+
+void MainWindow::stopMicrophone()
+{
+    audioTimer_->stop();
+    if (audioSource_) {
+        audioSource_->stop();
+        delete audioSource_;
+        audioSource_ = nullptr;
+    }
+    audioInputDevice_ = nullptr;
+    audioLevel_->setValue(0);
+    micStatus_->setText("●  마이크 대기");
+    micStatus_->setObjectName("mutedPill");
+    micStatus_->style()->unpolish(micStatus_);
+    micStatus_->style()->polish(micStatus_);
+    audioDevice_->setEnabled(!QMediaDevices::audioInputs().isEmpty());
+    micStartButton_->setEnabled(audioDevice_->isEnabled());
+    micStopButton_->setEnabled(false);
+    if (micDuration_)
+        micDuration_->setText(QString("캡처 종료 · 총 %1 KB 수신").arg(capturedBytes_ / 1024));
+}
+
+void MainWindow::updateAudioLevel(const QByteArray &data)
+{
+    if (data.isEmpty()) return;
+
+    const auto *bytes = reinterpret_cast<const unsigned char *>(data.constData());
+    const qsizetype bytesPerSample = (audioSampleFormat_ == QAudioFormat::UInt8) ? 1 : 4;
+    const qsizetype sampleWidth = (audioSampleFormat_ == QAudioFormat::Int16) ? 2 : bytesPerSample;
+    const qsizetype samples = data.size() / sampleWidth;
+    if (samples <= 0) return;
+
+    long double sum = 0.0;
+    for (qsizetype i = 0; i < samples; ++i) {
+        long double normalized = 0.0;
+        const auto *sampleBytes = bytes + i * sampleWidth;
+        switch (audioSampleFormat_) {
+        case QAudioFormat::UInt8: {
+            normalized = (static_cast<int>(sampleBytes[0]) - 128) / 128.0L;
+            break;
+        }
+        case QAudioFormat::Int16: {
+            qint16 sample{};
+            std::memcpy(&sample, sampleBytes, sizeof(sample));
+            normalized = static_cast<long double>(sample) / 32768.0L;
+            break;
+        }
+        case QAudioFormat::Int32: {
+            qint32 sample{};
+            std::memcpy(&sample, sampleBytes, sizeof(sample));
+            normalized = static_cast<long double>(sample) / 2147483648.0L;
+            break;
+        }
+        case QAudioFormat::Float: {
+            float sample{};
+            std::memcpy(&sample, sampleBytes, sizeof(sample));
+            normalized = qBound(-1.0L, static_cast<long double>(sample), 1.0L);
+            break;
+        }
+        default:
+            return;
+        }
+        sum += normalized * normalized;
+    }
+
+    const double rms = std::sqrt(static_cast<double>(sum / samples));
+    const int level = qBound(0, static_cast<int>(rms * 350.0), 100);
+    audioLevel_->setValue(level);
 }
 
 void MainWindow::loadSettings()
