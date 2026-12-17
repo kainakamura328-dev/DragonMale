@@ -560,7 +560,7 @@ void MainWindow::buildUi()
     connect(sampleButton, &QPushButton::clicked, this, [this] {
         sourceText_->setPlainText("안녕하세요. 오늘 회의 내용을 함께 확인하고 싶습니다.\n\n먼저 일정부터 이야기해 볼까요?");
         translatedText_->setPlainText("Hello. I'd like to review today's meeting topics together.\n\nShall we start with the schedule?");
-        appendHistory("안녕하세요. 오늘 회의 내용을 함께 확인하고 싶습니다.\n\n먼저 일정부터 이야기해 볼까요?", "Hello. I'd like to review today's meeting topics together.\n\nShall we start with the schedule?");
+        appendHistoryEntry("안녕하세요. 오늘 회의 내용을 함께 확인하고 싶습니다.\n\n먼저 일정부터 이야기해 볼까요?", "Hello. I'd like to review today's meeting topics together.\n\nShall we start with the schedule?");
         statusBar()->showMessage("예시 문장을 표시하고 대화 기록에 저장했습니다. 실제 통역 결과가 아닙니다.", 5000);
     });
     connect(saveButton, &QPushButton::clicked, this, [this] {
@@ -651,10 +651,10 @@ void MainWindow::startMicrophone()
     micStopButton_->setEnabled(true);
     connect(audioInputDevice_, &QIODevice::readyRead, this, [this] {
         if (!audioInputDevice_) return;
-        const QByteArray data = audioInputDevice_->readAll();
-        capturedBytes_ += data.size();
-        updateAudioLevel(data);
-        appendCapturedAudio(data);
+        const QByteArray audioChunk = audioInputDevice_->readAll();
+        capturedBytes_ += audioChunk.size();
+        updateAudioLevel(audioChunk);
+        appendCapturedAudio(audioChunk);
     });
     connect(audioSource_, &QAudioSource::stateChanged, this, [this](QtAudio::State state) {
         if (!audioSource_) return;

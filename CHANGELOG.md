@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.5.1
+- Fixed the sample-dialog callback compile error by calling the existing `MainWindow::appendHistoryEntry` member instead of referencing a local lambda from a nested callback.
+- Renamed the microphone read buffer from `data` to `audioChunk` to avoid hiding `QWidget::data` under MSVC warnings.
+- Updated the CMake project version to 0.5.1.
+
+
 ## 0.3.0
 - Added actual microphone device discovery and selection with Qt Multimedia.
 - Added user-controlled microphone start/stop, capture duration, received-byte counter and RMS input meter.
