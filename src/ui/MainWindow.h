@@ -3,6 +3,8 @@
 #include <QMainWindow>
 #include <QElapsedTimer>
 #include <QAudioFormat>
+#include <QVector>
+#include <vector>
 
 class QLabel;
 class QComboBox;
@@ -17,6 +19,8 @@ class QTimer;
 class QStackedWidget;
 class QTableWidget;
 class QMediaDevices;
+class QLineEdit;
+class QThread;
 class AppController;
 
 class MainWindow final : public QMainWindow
@@ -35,6 +39,9 @@ private:
     void startMicrophone();
     void stopMicrophone();
     void updateAudioLevel(const QByteArray &data);
+    void appendCapturedAudio(const QByteArray &data);
+    void transcribeCapturedAudio();
+    void appendHistoryEntry(const QString &source, const QString &translation);
 
     AppController *controller_{};
     QLabel *connectionStatus_{};
@@ -50,6 +57,13 @@ private:
     QTimer *audioTimer_{};
     QMediaDevices *mediaDevices_{};
     QAudioFormat::SampleFormat audioSampleFormat_{QAudioFormat::Int16};
+    QAudioFormat captureFormat_;
+    QByteArray pendingAudioBytes_;
+    std::vector<float> capturedMonoSamples_;
+    QLineEdit *modelPathEdit_{};
+    QPushButton *transcribeButton_{};
+    QLabel *sttStatus_{};
+    QThread *transcriptionThread_{};
     QElapsedTimer audioElapsed_;
     qint64 capturedBytes_{};
     QComboBox *inputLanguage_{};
@@ -66,5 +80,6 @@ private:
     QPushButton *startButton_{};
     QPushButton *stopButton_{};
     QStackedWidget *pageStack_{};
+    QPushButton *dashboardNav_{};
     QTableWidget *historyTable_{};
 };

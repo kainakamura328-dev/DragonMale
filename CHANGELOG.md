@@ -13,3 +13,12 @@
 - 대화 기록 페이지 및 로컬 저장/삭제 구현
 - 연결 관리 페이지에서 STT/번역/TTS/Telegram 상태를 투명하게 표시
 - 환경 설정 페이지에 번역 방향 및 개인정보 안내 추가
+
+## 0.5.0
+- Integrated whisper.cpp v1.7.6 as a local CPU speech-to-text engine.
+- Added microphone PCM buffering in memory and mono/resampling preprocessing.
+- Added multilingual transcription with auto language detection and explicit language selection.
+- Added model path selection and one-click PowerShell download of the multilingual base model.
+- Added asynchronous transcription so the UI remains responsive, with a four-thread CPU cap.
+- Displayed recognized text in the source pane and persisted transcripts to local conversation history.
+- Kept target-language translation explicitly marked as not connected; no fake translated output.

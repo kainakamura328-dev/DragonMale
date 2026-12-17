@@ -14,6 +14,7 @@ AppSettings SettingsStore::load()
     v.autoSend = s.value("privacy/autoSend", v.autoSend).toBool();
     v.inputLanguage = s.value("language/input", v.inputLanguage).toString();
     v.outputLanguage = s.value("language/output", v.outputLanguage).toString();
+    v.sttModelPath = s.value("stt/modelPath", v.sttModelPath).toString();
     return v;
 }
 
@@ -29,5 +30,6 @@ void SettingsStore::save(const AppSettings &v)
     s.setValue("privacy/autoSend", v.autoSend);
     s.setValue("language/input", v.inputLanguage);
     s.setValue("language/output", v.outputLanguage);
+    s.setValue("stt/modelPath", v.sttModelPath);
     s.sync();
 }

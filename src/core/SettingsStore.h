@@ -11,6 +11,7 @@ struct AppSettings {
     bool autoSend = false;
     QString inputLanguage = "자동 감지";
     QString outputLanguage = "한국어";
+    QString sttModelPath = "models/ggml-base.bin";
 };
 
 class SettingsStore {
