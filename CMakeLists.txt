@@ -1,0 +1,32 @@
+cmake_minimum_required(VERSION 3.24)
+project(DragonMale_Translate VERSION 0.1.0 LANGUAGES CXX)
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_AUTOMOC ON)
+set(CMAKE_AUTOUIC ON)
+set(CMAKE_AUTORCC ON)
+
+find_package(Qt6 6.4 REQUIRED COMPONENTS Widgets)
+
+add_executable(DragonMale_Translate
+    src/main.cpp
+    src/ui/MainWindow.cpp
+    src/ui/MainWindow.h
+    src/core/AppController.cpp
+    src/core/AppController.h
+    src/core/SettingsStore.cpp
+    src/core/SettingsStore.h
+    src/ai/IAiProvider.h
+    src/audio/AudioEngine.h
+    src/adapters/telegram/TelegramAdapter.h
+)
+
+target_link_libraries(DragonMale_Translate PRIVATE Qt6::Widgets)
+target_include_directories(DragonMale_Translate PRIVATE src)
+
+if(MSVC)
+    target_compile_options(DragonMale_Translate PRIVATE /W4 /permissive-)
+else()
+    target_compile_options(DragonMale_Translate PRIVATE -Wall -Wextra -Wpedantic)
+endif()
