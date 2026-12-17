@@ -28,6 +28,16 @@
 #include <QTextEdit>
 #include <QVBoxLayout>
 #include <QWidget>
+#include <QStackedWidget>
+#include <QButtonGroup>
+#include <QTableWidget>
+#include <QHeaderView>
+#include <QDateTime>
+#include <QSettings>
+#include <QMessageBox>
+#include <QTableWidgetItem>
+#include <QAbstractItemView>
+#include <utility>
 
 namespace {
 QFrame *makeCard(QWidget *parent = nullptr)
@@ -144,13 +154,13 @@ void MainWindow::buildUi()
         sideLayout->addWidget(button);
         return button;
     };
-    addNav("◈   통역 대시보드", true);
-    addNav("◉   음성 및 화자");
-    addNav("▤   대화 기록");
-    addNav("⌁   연결 관리");
+    auto *dashboardNav = addNav("◈   통역 대시보드", true);
+    auto *voiceNav = addNav("◉   음성 및 화자");
+    auto *historyNav = addNav("▤   대화 기록");
+    auto *connectionsNav = addNav("⌁   연결 관리");
     sideLayout->addSpacing(22);
     sideLayout->addWidget(makeCaption("PREFERENCES"));
-    addNav("⚙   환경 설정");
+    auto *settingsNav = addNav("⚙   환경 설정");
     sideLayout->addStretch();
 
     auto *sideInfo = makeCard(sidebar);
@@ -162,7 +172,7 @@ void MainWindow::buildUi()
     sideInfoText->setWordWrap(true);
     sideInfoLayout->addWidget(sideInfoTitle); sideInfoLayout->addWidget(sideInfoValue); sideInfoLayout->addWidget(sideInfoText);
     sideLayout->addWidget(sideInfo);
-    auto *version = makeCaption("VERSION 0.3.0  •  WINDOWS 11");
+    auto *version = makeCaption("VERSION 0.4.0  •  WINDOWS 11");
     sideLayout->addWidget(version);
 
     rootLayout->addWidget(sidebar);
@@ -311,7 +321,168 @@ void MainWindow::buildUi()
     actions->addStretch(); actions->addWidget(latencyStatus_);
     mainLayout->addLayout(actions);
 
-    rootLayout->addWidget(content, 1);
+    // Navigation pages: every sidebar item opens a real page.
+    pageStack_ = new QStackedWidget(root);
+    pageStack_->addWidget(content); // 0: dashboard
+
+    auto makePage = [this](const QString &title, const QString &subtitle) {
+        auto *page = new QWidget;
+        auto *layout = new QVBoxLayout(page);
+        layout->setContentsMargins(30, 25, 30, 20);
+        layout->setSpacing(17);
+        auto *heading = new QVBoxLayout;
+        auto *titleLabel = new QLabel(title); titleLabel->setObjectName("pageTitle");
+        auto *subtitleLabel = new QLabel(subtitle); subtitleLabel->setObjectName("subTitle");
+        heading->addWidget(titleLabel); heading->addWidget(subtitleLabel);
+        layout->addLayout(heading);
+        return std::pair<QWidget *, QVBoxLayout *>{page, layout};
+    };
+
+    // 1: voice and speaker page. Keep the working microphone widgets intact.
+    auto [voicePage, voiceLayout] = makePage("음성 및 화자", "마이크 입력과 음성 출력 특성을 관리합니다.");
+    mainLayout->removeWidget(micCard);
+    mainLayout->removeWidget(settingsCard);
+    micCard->setParent(voicePage);
+    settingsCard->setParent(voicePage);
+    voiceLayout->addWidget(micCard);
+    voiceLayout->addWidget(settingsCard);
+    auto *speakerInfo = makeCard(voicePage);
+    auto *speakerInfoLayout = new QVBoxLayout(speakerInfo);
+    auto *speakerInfoTitle = new QLabel("화자 프로필 관리"); speakerInfoTitle->setObjectName("sectionTitle");
+    auto *speakerInfoText = new QLabel("현재 버전은 화자 프로필 저장과 자동 화자 분리를 아직 제공하지 않습니다. 동의 기반 화자 프로필 기능은 STT/화자 분리 엔진 연결 단계에서 구현됩니다.");
+    speakerInfoText->setWordWrap(true);
+    speakerInfoLayout->addWidget(speakerInfoTitle);
+    speakerInfoLayout->addWidget(speakerInfoText);
+    voiceLayout->addWidget(speakerInfo);
+    voiceLayout->addStretch();
+    pageStack_->addWidget(voicePage); // 1
+
+    // 2: locally persisted conversation history.
+    auto [historyPage, historyLayout] = makePage("대화 기록", "예시 및 향후 실제 통역 세션을 이 PC에 보관합니다.");
+    auto *historyCard = makeCard(historyPage);
+    auto *historyCardLayout = new QVBoxLayout(historyCard);
+    historyTable_ = new QTableWidget(0, 3, historyCard);
+    historyTable_->setHorizontalHeaderLabels({"시간", "원문", "번역"});
+    historyTable_->horizontalHeader()->setSectionResizeMode(0, QHeaderView::ResizeToContents);
+    historyTable_->horizontalHeader()->setSectionResizeMode(1, QHeaderView::Stretch);
+    historyTable_->horizontalHeader()->setSectionResizeMode(2, QHeaderView::Stretch);
+    historyTable_->setSelectionBehavior(QAbstractItemView::SelectRows);
+    historyTable_->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    historyTable_->setAlternatingRowColors(true);
+    historyCardLayout->addWidget(historyTable_);
+    auto *historyActions = new QHBoxLayout;
+    auto *clearHistoryButton = new QPushButton("기록 전체 삭제");
+    auto *historyNote = makeCaption("기록은 이 PC의 사용자 설정 저장소에 보관됩니다.");
+    historyActions->addWidget(historyNote); historyActions->addStretch(); historyActions->addWidget(clearHistoryButton);
+    historyCardLayout->addLayout(historyActions);
+    historyLayout->addWidget(historyCard, 1);
+    pageStack_->addWidget(historyPage); // 2
+
+    auto appendHistory = [this](const QString &source, const QString &translation) {
+        const QString timestamp = QDateTime::currentDateTime().toString("yyyy-MM-dd HH:mm:ss");
+        const int row = historyTable_->rowCount();
+        historyTable_->insertRow(row);
+        historyTable_->setItem(row, 0, new QTableWidgetItem(timestamp));
+        historyTable_->setItem(row, 1, new QTableWidgetItem(source));
+        historyTable_->setItem(row, 2, new QTableWidgetItem(translation));
+        QSettings store("DragonMale", "DragonMale Translate");
+        const int count = store.beginReadArray("history");
+        store.endArray();
+        store.beginWriteArray("history", count + 1);
+        store.setArrayIndex(count);
+        store.setValue("time", timestamp);
+        store.setValue("source", source);
+        store.setValue("translation", translation);
+        store.endArray();
+        store.sync();
+    };
+
+    // Restore saved history.
+    {
+        QSettings store("DragonMale", "DragonMale Translate");
+        const int count = store.beginReadArray("history");
+        for (int i = 0; i < count; ++i) {
+            store.setArrayIndex(i);
+            const int row = historyTable_->rowCount();
+            historyTable_->insertRow(row);
+            historyTable_->setItem(row, 0, new QTableWidgetItem(store.value("time").toString()));
+            historyTable_->setItem(row, 1, new QTableWidgetItem(store.value("source").toString()));
+            historyTable_->setItem(row, 2, new QTableWidgetItem(store.value("translation").toString()));
+        }
+        store.endArray();
+    }
+    connect(clearHistoryButton, &QPushButton::clicked, this, [this] {
+        const auto answer = QMessageBox::question(this, "기록 삭제", "저장된 대화 기록을 모두 삭제할까요?");
+        if (answer != QMessageBox::Yes) return;
+        historyTable_->setRowCount(0);
+        QSettings store("DragonMale", "DragonMale Translate");
+        store.remove("history");
+        statusBar()->showMessage("대화 기록을 삭제했습니다.", 3000);
+    });
+
+    // 3: connection management page. No provider is presented as connected until implemented.
+    auto [connectionsPage, connectionsLayout] = makePage("연결 관리", "각 엔진의 연결 상태와 통합 진행 상황을 확인합니다.");
+    const QStringList providerNames = {"음성 인식(STT)", "번역 엔진", "음성 합성(TTS)", "Telegram"};
+    const QStringList providerNotes = {
+        "마이크 캡처는 정상 동작합니다. 음성 인식 모델은 아직 연결되지 않았습니다.",
+        "번역 공급자/API가 아직 설정되지 않았습니다.",
+        "음성 합성 및 화자 특성 변환 엔진이 아직 연결되지 않았습니다.",
+        "Telegram 사용자 계정 연동(TDLib)은 아직 구현되지 않았습니다."
+    };
+    for (int i = 0; i < providerNames.size(); ++i) {
+        auto *providerCard = makeCard(connectionsPage);
+        auto *providerLayout = new QVBoxLayout(providerCard);
+        auto *row = new QHBoxLayout;
+        auto *name = new QLabel(providerNames[i]); name->setObjectName("sectionTitle");
+        auto *state = new QLabel(i == 0 ? "마이크 입력만 준비됨" : "미연결"); state->setObjectName("mutedPill");
+        row->addWidget(name); row->addStretch(); row->addWidget(state);
+        auto *note = new QLabel(providerNotes[i]); note->setWordWrap(true);
+        note->setStyleSheet("color:#93a4bd;");
+        providerLayout->addLayout(row); providerLayout->addWidget(note);
+        connectionsLayout->addWidget(providerCard);
+    }
+    auto *connectionRefresh = new QPushButton("연결 상태 다시 확인");
+    connect(connectionRefresh, &QPushButton::clicked, this, [this] {
+        QMessageBox::information(this, "연결 상태", "현재 확인된 기능은 마이크 장치 검색과 입력 캡처입니다. STT, 번역, TTS, Telegram은 아직 연결되지 않았습니다.");
+    });
+    connectionsLayout->addWidget(connectionRefresh, 0, Qt::AlignLeft);
+    connectionsLayout->addStretch();
+    pageStack_->addWidget(connectionsPage); // 3
+
+    // 4: preferences page; language direction controls are moved here.
+    auto [preferencesPage, preferencesLayout] = makePage("환경 설정", "번역 방향과 프로그램의 기본 동작을 설정합니다.");
+    mainLayout->removeWidget(languageCard);
+    languageCard->setParent(preferencesPage);
+    preferencesLayout->addWidget(languageCard);
+    auto *privacyCard = makeCard(preferencesPage);
+    auto *privacyLayout = new QVBoxLayout(privacyCard);
+    auto *privacyTitle = new QLabel("개인정보 및 전송 정책"); privacyTitle->setObjectName("sectionTitle");
+    auto *privacyText = new QLabel("자동 전송은 기본적으로 꺼져 있습니다. 실제 외부 서비스 전송 기능은 구현 후에도 별도 사용자 승인 정책을 적용합니다.");
+    privacyText->setWordWrap(true);
+    privacyLayout->addWidget(privacyTitle); privacyLayout->addWidget(privacyText);
+    preferencesLayout->addWidget(privacyCard);
+    auto *savePreferencesButton = new QPushButton("모든 설정 저장"); savePreferencesButton->setObjectName("primary");
+    connect(savePreferencesButton, &QPushButton::clicked, this, [this] {
+        saveSettings();
+        statusBar()->showMessage("환경 설정을 저장했습니다.", 3000);
+    });
+    preferencesLayout->addWidget(savePreferencesButton, 0, Qt::AlignLeft);
+    preferencesLayout->addStretch();
+    pageStack_->addWidget(preferencesPage); // 4
+
+    auto *navGroup = new QButtonGroup(this);
+    navGroup->setExclusive(true);
+    const QList<QPushButton *> navButtons = {dashboardNav, voiceNav, historyNav, connectionsNav, settingsNav};
+    for (int i = 0; i < navButtons.size(); ++i) {
+        navGroup->addButton(navButtons[i], i);
+        connect(navButtons[i], &QPushButton::clicked, this, [this, i] {
+            pageStack_->setCurrentIndex(i);
+            const QString names[] = {"통역 대시보드", "음성 및 화자", "대화 기록", "연결 관리", "환경 설정"};
+            statusBar()->showMessage(names[i] + " 화면", 2500);
+        });
+    }
+
+    rootLayout->addWidget(pageStack_, 1);
     setCentralWidget(root);
     statusBar()->showMessage("마이크 캡처 테스트 가능 · STT / 번역 / TTS 엔진은 아직 연결되지 않았습니다.");
 
@@ -329,7 +500,8 @@ void MainWindow::buildUi()
     connect(sampleButton, &QPushButton::clicked, this, [this] {
         sourceText_->setPlainText("안녕하세요. 오늘 회의 내용을 함께 확인하고 싶습니다.\n\n먼저 일정부터 이야기해 볼까요?");
         translatedText_->setPlainText("Hello. I'd like to review today's meeting topics together.\n\nShall we start with the schedule?");
-        statusBar()->showMessage("예시 문장을 표시했습니다. 실제 통역 결과가 아닙니다.", 5000);
+        appendHistory("안녕하세요. 오늘 회의 내용을 함께 확인하고 싶습니다.\n\n먼저 일정부터 이야기해 볼까요?", "Hello. I'd like to review today's meeting topics together.\n\nShall we start with the schedule?");
+        statusBar()->showMessage("예시 문장을 표시하고 대화 기록에 저장했습니다. 실제 통역 결과가 아닙니다.", 5000);
     });
     connect(saveButton, &QPushButton::clicked, this, [this] {
         saveSettings();

@@ -14,6 +14,8 @@ class QProgressBar;
 class QAudioSource;
 class QIODevice;
 class QTimer;
+class QStackedWidget;
+class QTableWidget;
 class QMediaDevices;
 class AppController;
 
@@ -63,4 +65,6 @@ private:
     QTextEdit *translatedText_{};
     QPushButton *startButton_{};
     QPushButton *stopButton_{};
+    QStackedWidget *pageStack_{};
+    QTableWidget *historyTable_{};
 };
