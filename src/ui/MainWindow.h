@@ -71,7 +71,8 @@ private:
     QAudioFormat captureFormat_;
     QByteArray pendingAudioBytes_;
     std::vector<float> capturedMonoSamples_;
-    QLineEdit *modelPathEdit_{};
+    QLineEdit *cloudflareAccountIdEdit_{};
+    QLineEdit *cloudflareApiTokenEdit_{};
     QPushButton *transcribeButton_{};
     QLabel *sttStatus_{};
     QThread *transcriptionThread_{};

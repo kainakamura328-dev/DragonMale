@@ -1,25 +1,37 @@
-# Architecture — 0.8.0
+# Architecture — 0.9.0
 
-## Independent audio input paths
-- Microphone input: Qt Multimedia `QAudioSource` → mono PCM buffer → four-second chunks → local Whisper.cpp.
-- PC playback input: Windows WASAPI shared-mode loopback → mono 16 kHz float buffer → four-second chunks → local Whisper.cpp.
-- Capture continues while a chunk is being recognized and translated.
-- Recognized chunk text is sent to MyMemory free translation and appended to the source/translation panes.
-- One cached Whisper context is reused to avoid loading the model for every chunk. Inference is serialized in a worker thread to keep memory and CPU use bounded.
-- Microphone translation direction: selected input language → selected output language. PC playback direction: selected output language → selected input language.
+## Capture
+- Microphone: Qt Multimedia QAudioSource → mono float buffer.
+- System playback: Windows WASAPI loopback → mono 16 kHz float buffer.
+- Two capture streams are independent and continue while cloud work runs.
 
-## Streaming boundary and latency limits
-This version uses fixed, non-overlapping four-second windows. It starts STT/translation before the user stops recording, but it does not yet use VAD or semantic boundary detection. A window may split a phrase; incomplete context can reduce translation quality. Each chunk's translation starts after that chunk's STT completes. Audio capture continues in parallel, and subsequent chunks are processed in order. If local inference or the free translation service is slower than incoming speech, a backlog can form.
+## VAD segment pipeline
+- Every 500 ms, the scheduler inspects buffered samples.
+- It waits for at least 1.0 s, then looks for a 220 ms low-RMS silence boundary.
+- A segment is capped at 3.0 s; after capture stops, a remaining tail of at least 0.55 s can be flushed.
+- Each segment is resampled to mono 16 kHz PCM16 WAV and base64-encoded into a JSON request.
 
-## System mix limitations
-WASAPI loopback captures the default Windows render endpoint mix. It does not identify individual processes or speakers. Apps routed to a different output endpoint may not be included. Protected/DRM audio and exclusive-mode paths may not be capturable. Microphone echo can duplicate PC playback if speakers are used; headphones are recommended.
+## Cloud STT
+- Endpoint: Cloudflare Workers AI REST API.
+- Model: `@cf/openai/whisper-large-v3-turbo`.
+- The official model catalog marks this model as Batch, not real-time streaming.
+- The application therefore approximates live transcription by uploading short VAD segments. It does not receive interim token updates while a segment is still being spoken.
 
-## Privacy and cost
-Audio is processed locally by Whisper. Only recognized text is sent to the free MyMemory translation endpoint. No paid fallback or automatic billing is implemented. Users should notify and obtain consent from other participants before capturing conversations.
+## Translation
+- After each STT segment returns, its recognized text is sent to MyMemory.
+- Microphone: selected input language → selected output language.
+- PC playback: selected output language → selected input language.
+- The scheduler dispatches microphone and PC segments to separate asynchronous workers; audio capture remains concurrent.
 
-## Not yet implemented
-- VAD/semantic segmentation and context-aware correction of partial translations.
-- Token-level simultaneous STT and translation for the same audio window.
-- Per-application audio capture and process-level source separation.
-- Speaker diarization, TTS, voice adaptation, synchronized translated playback.
-- Verified free local MT fallback and Telegram integration.
+## Cost and privacy
+- Cloudflare Free currently includes 10,000 Neurons/day. Whisper Large-v3 Turbo is listed at 46.63 Neurons/audio minute.
+- Exceeding Free quota must result in a failed request; the app has no paid provider fallback.
+- The app cannot enforce the Cloudflare account's billing-plan/payment-method state.
+- Audio segments go to Cloudflare; recognized text goes to MyMemory.
+- API tokens are protected with Windows DPAPI before QSettings persistence.
+
+## Out of scope
+- TTS / speech playback
+- True interim WebSocket STT
+- Full semantic streaming with context-aware transcript revisions
+- Speaker diarization and per-app system audio capture

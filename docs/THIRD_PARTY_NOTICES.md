@@ -1,9 +1,11 @@
 # Third-party notices
 
-## whisper.cpp
+## Cloudflare Workers AI
 
-This project links the `whisper.cpp` C/C++ inference library (version tag v1.7.6) from ggml-org.
-Repository: https://github.com/ggml-org/whisper.cpp
-License: MIT. The upstream license text is distributed with the fetched dependency source during CMake configuration/build.
+Runtime speech-to-text requests use the hosted model `@cf/openai/whisper-large-v3-turbo` through the Cloudflare Workers AI REST API. Model availability, pricing, and terms are governed by Cloudflare and the model provider.
 
-The multilingual Whisper model is downloaded separately by the user from the Hugging Face `ggerganov/whisper.cpp` model repository. Model weights are not embedded in this source ZIP or the Windows build artifact.
+## MyMemory
+
+Recognized text is sent to the public MyMemory translation endpoint. Availability, rate limits, privacy terms, and translation quality are governed by the service provider.
+
+No third-party model weights or local STT inference libraries are bundled in this source package.

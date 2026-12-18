@@ -1,95 +1,74 @@
-# DragonMale Translate
+# DragonMale Translate — v0.9.0
 
-Windows 11 x64용 C++20 / Qt 6 실시간 양방향 통역 프로그램 프로젝트입니다.
+Windows 11 x64 / C++20 / Qt 6.4+ 실시간 양방향 **문자 통역** 프로젝트입니다.
+이번 버전은 음성생성(TTS)을 포함하지 않습니다.
 
-## 업데이트 0.8.0 — 마이크 + PC 시스템 오디오 동시 수집
+## v0.9.0 변경 사항
 
-- 마이크와 Windows 기본 출력 장치를 동시에 수집합니다.
-- 마이크는 Qt Multimedia, PC 출력은 Windows WASAPI Loopback으로 각각 별도 캡처합니다.
-- PC 출력에는 브라우저, 화상회의, 메신저 등 Windows 기본 출력 장치로 재생되는 소리가 포함됩니다.
-- 두 입력을 별도로 Whisper 음성인식하고, 약 4초 구간마다 번역을 시작합니다. 녹음 종료를 기다리지 않고 원문과 번역문이 화면에 순차 표시됩니다.
-- 양방향 번역을 위해 입력 언어와 출력 언어를 실제 대화 언어로 선택하세요. 입력 언어가 자동 감지이면 상대방 음성의 역방향 목표 언어를 결정할 수 없습니다.
-- PC 출력 캡처는 기본 활성화되어 있으며 음성 및 화자 화면에서 끌 수 있습니다.
-- PC 출력 캡처는 시스템 믹스 방식입니다. 여러 앱 소리가 동시에 재생되면 하나의 PC 출력 스트림에 섞입니다.
+- 기존 대시보드와 Qt 오디오 입력, WASAPI 시스템 오디오 캡처를 유지했습니다.
+- 로컬 Whisper 모델과 150MB 모델 다운로드 절차를 제거했습니다.
+- Cloudflare Workers AI `@cf/openai/whisper-large-v3-turbo` 온라인 STT를 연결했습니다.
+- 마이크와 PC 시스템 믹스를 별도 버퍼로 수집하고 독립적으로 인식·번역합니다.
+- 20ms 프레임 RMS 기반 VAD를 적용해 220ms 이상 무음 구간을 우선 경계로 사용하고, 최대 3초 구간으로 나눕니다.
+- 인식된 음성 구간은 MyMemory 무료 온라인 번역으로 전달하고 원문/번역문 패널에 구분해 표시합니다.
+- Windows DPAPI로 Cloudflare API Token을 현재 Windows 사용자 계정에 묶어 암호화해 설정에 저장합니다.
+- TTS 관련 UI는 비활성화했습니다. 이번 버전에는 음성 생성/재생 기능이 없습니다.
+- 어떤 경우에도 유료 STT/번역 서비스로 자동 전환하지 않습니다.
 
-- Whisper.cpp v1.7.6 C++ 엔진을 앱에 통합
-- 대시보드의 **동시 수집 시작** 버튼으로 두 오디오 입력의 수집·구간별 STT·문자 번역을 자동 진행
-- 다국어 Whisper base 모델을 사용해 한국어/영어/일본어/중국어/독일어/프랑스어/스페인어/네덜란드어 및 자동 언어 감지 지원
-- CPU 전용 추론, 최대 4개 스레드 사용으로 외장 GPU 불필요
-- 모델 다운로드 버튼과 모델 경로 직접 선택 지원
-- 인식된 원문은 대시보드에 표시하고 대화 기록에 로컬 저장
-- 원본 음성은 메모리에 임시 보관하며 외부로 전송하지 않음. 번역을 위해 인식된 문자만 MyMemory로 전송
+## 반드시 알아야 할 실시간 처리 한계
 
-## 첫 실행 — STT 모델 설치
+Cloudflare의 Whisper Large-v3 Turbo 모델은 공식 모델 카탈로그에서 **Batch** 방식으로 분류됩니다. 따라서 이 버전은 음성 데이터를 짧은 WAV 구간으로 잘라 반복 전송하는 near-real-time 방식이며, 단어가 생성되는 즉시 서버에서 interim transcript가 오는 진정한 WebSocket streaming은 아닙니다.
 
-1. 처음 실행할 때 왼쪽 메뉴의 **음성 및 화자**에서 입력 마이크를 선택합니다.
-2. **모델 다운로드**를 눌러 다국어 Whisper base 모델(약 150MB)을 설치합니다.
-3. **통역 대시보드**로 돌아옵니다.
-4. 입력 언어(내가 말하는 언어)와 출력 언어(상대방 언어)를 선택합니다.
-5. 대시보드에서 **동시 수집 시작**을 누르고 마이크로 말하는 동시에 PC에서 상대방 음성을 재생합니다.
-6. 약 4초 분량이 모일 때마다 STT와 문자 번역이 자동 진행되고, 결과가 두 패널에 순차 표시됩니다.
-7. **수집 중지**를 누르면 마지막 1초 이상 남은 구간도 자동 처리됩니다.
+현재 구현은 VAD가 무음 경계를 찾으면 그 구간을 전송하고, 무음 경계가 없으면 최대 3초 분량을 모은 뒤 전송합니다. 따라서 인식 결과가 발화 도중 부분 글자 단위로 계속 바뀌어 표시되는 것은 보장하지 않습니다. 네트워크, Cloudflare 추론시간, MyMemory 응답시간에 따라 지연이 달라집니다.
 
-자세한 시험 절차는 [docs/STT_TEST.md](docs/STT_TEST.md)를 참고하세요.
+또한 현재 번역은 STT가 완료된 VAD 구간 단위로 시작합니다. 이는 문장 전체 녹음 종료를 기다리는 방식은 아니지만, 번역 모델이 문맥을 평가해 의미 단위 경계를 스스로 추론하는 고급 semantic streaming과 동일하지는 않습니다. 실제 대화에서 VAD 경계/번역 품질을 시험한 후 추가 조정이 필요합니다.
 
-## 현재 실제 동작하도록 연결한 기능
+## Cloudflare 연결 준비
 
-- Qt 기반 대시보드 및 사이드바 5개 화면 전환
-- 설정 저장/불러오기(QSettings)
-- 대화 기록 조회/삭제 및 인식 텍스트 로컬 저장
-- 마이크 장치 검색/선택 및 실시간 입력 레벨 모니터링
-- WASAPI Loopback을 통한 Windows 기본 출력 오디오 동시 캡처
-- 마이크/PC 출력 별도 버퍼링 및 4초 구간별 자동 Whisper 음성인식
-- 마이크→출력 언어, PC 출력→입력 언어의 역방향 번역
-- MyMemory 무료 온라인 문자 번역 및 출처별 실시간 구간 결과 표시
-- GitHub Actions Windows x64 자동 빌드 및 Qt 런타임 패키징
+1. Cloudflare 계정에서 Workers AI를 활성화합니다.
+2. Workers AI를 사용할 수 있는 API Token을 생성합니다.
+3. Cloudflare 계정 ID를 확인합니다.
+4. 앱의 **음성 및 화자** 화면에서 Account ID와 API Token을 입력합니다.
+5. 설정 저장 후 대시보드에서 언어를 지정하고 **동시 수집 시작**을 누릅니다.
 
-## 아직 구현되지 않은 기능
+**비용 정책:** Cloudflare Workers AI Free에는 현재 일일 10,000 Neurons 무료 할당량이 있으며, Whisper Large-v3 Turbo는 약 46.63 Neurons/오디오 분으로 안내되어 있습니다. 단순 환산 시 하루 약 214분의 오디오 처리량이지만, 계정 상태·서비스 정책·모델별 사용량에 따라 달라질 수 있습니다. Free 할당량을 초과하면 요청이 실패해야 하며, 앱은 유료 제공자로 전환하지 않습니다. 반드시 Cloudflare 계정이 Free 상태이고 결제수단/유료 Workers 플랜이 설정되지 않았는지 사용자가 직접 확인해야 합니다. 앱은 Cloudflare 계정의 결제 설정을 잠그거나 확인할 수 없습니다.
 
-- 음성 출력(TTS) 및 화자 특성 기반 음성 변환
-- VAD/의미 단위 동적 분할, 토큰 단위 스트리밍 STT/번역 및 문맥 기반 부분 수정
-- 앱별로 분리된 PC 출력 오디오 캡처
-- 다중 화자 분리 및 화자별 프로필 관리
-- 원본/번역 오디오 동기화 및 누적 지연 제어
-- Telegram TDLib 사용자 계정 연동 및 네이티브 음성 메시지 송수신
-- 가상 오디오 장치, 브라우저 확장 및 타 앱 연동
+Cloudflare 공식 자료:
+- 모델: https://developers.cloudflare.com/workers-ai/models/whisper-large-v3-turbo/
+- 가격/무료 할당량: https://developers.cloudflare.com/workers-ai/platform/pricing/
 
-**현재 번역 흐름:** 마이크와 PC 출력 음성은 각각 약 4초 구간으로 나누어 Whisper가 PC 내부에서 인식합니다. 각 구간의 인식이 끝나면 해당 문자만 MyMemory 무료 온라인 번역 서비스로 전송하며, 이 작업은 녹음 중에도 진행됩니다. 원본 음성 자체는 외부로 보내지 않습니다. MyMemory는 무료 공개 서비스이며 이용량·가용성 제한이 있을 수 있습니다. 유료 서비스로 자동 전환하지 않습니다.
+## 언어 방향
 
-## GitHub에서 Windows EXE 만들기 (Visual Studio 설치 불필요)
+- 입력 언어: 마이크로 말하는 언어
+- 출력 언어: PC에서 들리는 상대방의 언어
+- 마이크: 입력 언어 → 출력 언어
+- PC 시스템 오디오: 출력 언어 → 입력 언어
+- 입력 언어를 `자동 감지`로 선택하면 현재 MyMemory 역방향 번역에 필요한 원문 언어 코드가 없어 마이크 번역이 실행되지 않습니다. 양방향 번역은 실제 입력 언어를 선택하세요.
 
-1. GitHub 저장소에 이 프로젝트의 모든 파일을 업로드합니다.
-2. 저장소의 **Actions** 탭으로 이동합니다.
-3. **Windows EXE build**를 선택하고 **Run workflow**를 실행합니다.
-4. 성공하면 **Artifacts**에서 `DragonMale-Translate-Windows-x64`를 다운로드합니다.
-5. ZIP 압축을 풀고 폴더 안의 `DragonMale_Translate.exe`를 실행합니다.
-6. `dist` 폴더 구조를 유지하세요. Qt DLL과 `scripts/download_stt_model.ps1`이 필요합니다.
+## 캡처 범위와 개인정보
 
-## 로컬 빌드 환경
+- 마이크는 선택한 Windows 입력 장치에서 수집합니다.
+- PC 오디오는 Windows 기본 재생 장치의 WASAPI Loopback 시스템 믹스입니다. 개별 앱별로 분리되지 않습니다.
+- 음성 구간 WAV 데이터는 Cloudflare Workers AI로 전송됩니다.
+- 인식된 텍스트는 MyMemory 번역 서비스로 전송됩니다.
+- 민감한 대화는 전송하지 마세요. 대화 참여자에게 녹음/전송 사실을 알리고 동의를 받으세요.
+- API Token은 Windows DPAPI로 암호화되어 현재 Windows 사용자 프로필에서만 복호화할 수 있습니다.
 
-- Windows 11 64-bit
-- Visual Studio 2022 (Desktop development with C++)
+## 빌드
+
+요구 사항:
+- Windows 11 x64
+- Visual Studio 2022 Desktop development with C++
 - CMake 3.24+
-- Qt 6.8.3 MSVC 2022 64-bit + Qt Multimedia
-- CMake 빌드 시 인터넷 연결 필요(Whisper.cpp 소스 다운로드)
+- Qt 6.4+ MSVC 2022 64-bit, Widgets / Multimedia / Network
 
+PowerShell에서 프로젝트 폴더의 `scripts/build_windows.ps1` 실행:
 ```powershell
 .\scripts\build_windows.ps1
 ```
 
-## 기본 정책
+빌드 결과는 `dist` 폴더에 생성됩니다. `dist` 폴더 전체를 함께 보관해야 합니다.
 
-- STT는 Whisper.cpp 로컬 CPU 추론을 사용하며 음성 원본을 외부로 보내지 않음
-- 인식된 텍스트는 대화 기록에 로컬 저장
-- 무료 AI 서비스 우선
-- 유료 API 자동 전환 및 자동 결제 금지
-- 사용자 승인 없는 외부 음성/메시지 전송 금지
-- 화자 음성 프로필 저장 및 유사화는 동의와 개인정보 보호 전제
-- AI 서비스 장애 시 안전하게 중단하거나 검증된 무료 대체 경로 사용
+## 검증 상태
 
-
-## Translation in 0.8.0
-Both the microphone and the Windows default playback mix are captured independently. Whisper processes approximately four-second chunks locally while capture continues. Each recognized chunk is translated before the recording session ends; the microphone stream uses the selected input-to-output direction and PC playback uses the reverse direction. This is fixed-window chunking, not semantic/VAD segmentation. Recognized text is sent to the free MyMemory online translation endpoint. The translation service may impose availability or usage limits; this build does not switch to a paid service. Do not send sensitive text. If translation fails, the recognized source text is retained.
-
-## PC output capture notes
-WASAPI Loopback captures the Windows default render endpoint mix, not individual applications. Other applications playing audio may be included. DRM-protected audio, exclusive-mode playback, per-app output routing, or driver limitations can prevent capture. Use headphones to reduce the chance that the microphone also picks up speaker output, and obtain consent before capturing a conversation.
+소스 수정은 v0.9.0으로 반영했지만, 이 작업 환경에서는 Windows Qt/MSVC 빌드와 실제 마이크/PC 오디오 시험을 수행하지 못했습니다. 따라서 EXE 실행 성공, Cloudflare 계정 연결 성공, 실제 지연시간 및 번역 정확도는 아직 검증되지 않았습니다.

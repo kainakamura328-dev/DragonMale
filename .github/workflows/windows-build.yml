@@ -37,8 +37,6 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force dist | Out-Null
           Copy-Item build/Release/DragonMale_Translate.exe dist/
-          New-Item -ItemType Directory -Force dist/scripts | Out-Null
-          Copy-Item scripts/download_stt_model.ps1 dist/scripts/
           windeployqt --release --no-translations dist/DragonMale_Translate.exe
           $qtPlugins = (qmake -query QT_INSTALL_PLUGINS).Trim()
           New-Item -ItemType Directory -Force dist/plugins | Out-Null

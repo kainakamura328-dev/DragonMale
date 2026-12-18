@@ -12,7 +12,8 @@ struct AppSettings {
     bool capturePcAudio = true;
     QString inputLanguage = "한국어";
     QString outputLanguage = "English";
-    QString sttModelPath = "models/ggml-base.bin";
+    QString cloudflareAccountId;
+    QString cloudflareApiToken;
 };
 
 class SettingsStore {
