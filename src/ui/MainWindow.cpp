@@ -38,6 +38,7 @@
 #include <QDateTime>
 #include <QSettings>
 #include <QMessageBox>
+#include <QCoreApplication>
 #include <QFileDialog>
 #include <QLineEdit>
 #include <QThread>
@@ -204,7 +205,7 @@ QPair<QString, QString> translateWithMyMemory(const QString& text, const QString
     QUrl url(QStringLiteral("https://api.mymemory.translated.net/get"));
     QUrlQuery query; query.addQueryItem("q", text); query.addQueryItem("langpair", source + "|" + target); url.setQuery(query);
     QNetworkRequest request(url);
-    request.setHeader(QNetworkRequest::UserAgentHeader, "DragonMale-Translate/0.9.2");
+    request.setHeader(QNetworkRequest::UserAgentHeader, "DragonMale-Translate/0.9.1");
     QNetworkReply* reply = manager.get(request);
     QEventLoop loop; QObject::connect(reply, &QNetworkReply::finished, &loop, &QEventLoop::quit);
     QTimer timeout; timeout.setSingleShot(true);
@@ -347,11 +348,11 @@ void MainWindow::buildUi()
     sideInfoLayout->setContentsMargins(13, 13, 13, 13);
     auto *sideInfoTitle = new QLabel("현재 실행 모드"); sideInfoTitle->setObjectName("sectionTitle");
     auto *sideInfoValue = new QLabel("온라인 STT + 문자 번역"); sideInfoValue->setObjectName("pill");
-    auto *sideInfoText = makeCaption("Cloudflare 온라인 음성인식과 무료 온라인 문자 번역을 제공합니다. 음성생성은 이번 버전에서 제외됩니다.");
+    auto *sideInfoText = makeCaption("Cloudflare 정밀 인식 경로를 유지합니다. Sherpa-ONNX 로컬 스트리밍 엔진은 별도 SDK/모델 설치 및 연결 검증이 필요합니다.");
     sideInfoText->setWordWrap(true);
     sideInfoLayout->addWidget(sideInfoTitle); sideInfoLayout->addWidget(sideInfoValue); sideInfoLayout->addWidget(sideInfoText);
     sideLayout->addWidget(sideInfo);
-    auto *version = makeCaption("VERSION 0.9.2  •  WINDOWS 11");
+    auto *version = makeCaption("VERSION 0.10.0  •  WINDOWS 11");
     sideLayout->addWidget(version);
 
     rootLayout->addWidget(sidebar);
@@ -501,7 +502,7 @@ void MainWindow::buildUi()
     sttStatus_ = makeCaption("대기 중 · 마이크와 PC 음성을 수집하고 음성 구간 감지 후 온라인 인식·번역을 진행합니다.");
     sttStatus_->setWordWrap(true);
     recordActionLayout->addWidget(sttStatus_);
-    auto *privacyHint = makeCaption("개인정보 안내: 마이크와 PC 출력 음성은 PC 내부 Whisper로 처리합니다. 번역을 위해 인식된 문자만 MyMemory 무료 온라인 서비스로 전송됩니다. PC 출력에는 다른 앱의 소리가 함께 포함될 수 있습니다.");
+    auto *privacyHint = makeCaption("개인정보 안내: 현재 활성화된 STT 경로는 음성 구간을 Cloudflare Workers AI로 전송합니다. 인식된 문장은 MyMemory 번역 서비스로 전송됩니다. PC 출력은 Windows 기본 재생 장치의 시스템 믹스이며 다른 앱 소리가 포함될 수 있습니다.");
     privacyHint->setWordWrap(true);
     recordActionLayout->addWidget(privacyHint);
     mainLayout->addWidget(recordActionCard);
@@ -849,6 +850,36 @@ void MainWindow::startMicrophone()
     capturedBytes_ = 0;
     capturedMonoSamples_.clear();
     capturedPcSamples_.clear();
+    sherpaReady_ = false;
+    lastMicPartial_.clear();
+    lastPcPartial_.clear();
+    sherpaMic_ = std::make_unique<SherpaOnnxStreamingStt>();
+    sherpaPc_ = std::make_unique<SherpaOnnxStreamingStt>();
+    const QMap<QString, QString> sherpaLanguageDirs{{"한국어", "ko"}, {"English", "en"}, {"日本語", "ja"}, {"中文", "zh"}, {"Deutsch", "de"}, {"Français", "fr"}, {"Español", "es"}, {"Nederlands", "nl"}};
+    const QString sherpaBaseDir = QCoreApplication::applicationDirPath() + QStringLiteral("/models/sherpa-onnx");
+    const QString sherpaMicDir = sherpaBaseDir + QLatin1Char('/') + sherpaLanguageDirs.value(inputLanguage_->currentText(), QStringLiteral("ko"));
+    const QString sherpaPcDir = sherpaBaseDir + QLatin1Char('/') + sherpaLanguageDirs.value(outputLanguage_->currentText(), QStringLiteral("en"));
+    QString sherpaError;
+    if (sherpaMic_->initialize(sherpaMicDir, 2, &sherpaError) &&
+        sherpaPc_->initialize(sherpaPcDir, 2, &sherpaError)) {
+        sherpaReady_ = true;
+        connect(sherpaMic_.get(), &SherpaOnnxStreamingStt::partialTextChanged, this, [this](const QString &text) {
+            if (text.isEmpty() || text == lastMicPartial_) return;
+            lastMicPartial_ = text;
+            sourceText_->setPlainText(QStringLiteral("[내 마이크 · 실시간 임시 자막]\n") + text + QStringLiteral("\n\n") + sourceText_->toPlainText());
+        });
+        connect(sherpaPc_.get(), &SherpaOnnxStreamingStt::partialTextChanged, this, [this](const QString &text) {
+            if (text.isEmpty() || text == lastPcPartial_) return;
+            lastPcPartial_ = text;
+            sourceText_->setPlainText(QStringLiteral("[상대방 · 실시간 임시 자막]\n") + text + QStringLiteral("\n\n") + sourceText_->toPlainText());
+        });
+        connect(sherpaMic_.get(), &SherpaOnnxStreamingStt::engineError, this, [this](const QString &e) { sttStatus_->setText(QStringLiteral("Sherpa 마이크 오류: ") + e); });
+        connect(sherpaPc_.get(), &SherpaOnnxStreamingStt::engineError, this, [this](const QString &e) { sttStatus_->setText(QStringLiteral("Sherpa PC 오디오 오류: ") + e); });
+        sttStatus_->setText(QStringLiteral("Sherpa-ONNX 로컬 실시간 자막 + Cloudflare 정밀 인식/번역 준비 완료"));
+    } else {
+        sherpaMic_.reset(); sherpaPc_.reset();
+        sttStatus_->setText(QStringLiteral("Sherpa-ONNX 모델/런타임을 찾지 못했습니다. Cloudflare 음성인식/번역 경로로 계속합니다: ") + sherpaError);
+    }
     micStreamOffset_ = 0;
     pcStreamOffset_ = 0;
     streamingCaptureActive_ = true;
@@ -881,6 +912,8 @@ void MainWindow::startMicrophone()
             [this](std::vector<float> chunk) {
                 QMetaObject::invokeMethod(this, [this, chunk = std::move(chunk)]() mutable {
                     capturedPcSamples_.insert(capturedPcSamples_.end(), chunk.begin(), chunk.end());
+                    if (sherpaReady_ && sherpaPc_ && !chunk.empty())
+                        sherpaPc_->acceptAudio(chunk.data(), static_cast<int>(chunk.size()), 16000);
                 }, Qt::QueuedConnection);
             },
             [this](const std::string& error) {
@@ -968,6 +1001,8 @@ void MainWindow::appendCapturedAudio(const QByteArray &data)
     const auto *raw = reinterpret_cast<const unsigned char *>(complete.constData());
     const qsizetype frames = complete.size() / frameBytes;
     capturedMonoSamples_.reserve(capturedMonoSamples_.size() + static_cast<size_t>(frames));
+    std::vector<float> sherpaChunk;
+    sherpaChunk.reserve(static_cast<size_t>(frames));
 
     for (qsizetype frame = 0; frame < frames; ++frame) {
         double mixed = 0.0;
@@ -998,8 +1033,12 @@ void MainWindow::appendCapturedAudio(const QByteArray &data)
             }
             mixed += value;
         }
-        capturedMonoSamples_.push_back(static_cast<float>(mixed / channels));
+        const float mono = static_cast<float>(mixed / channels);
+        capturedMonoSamples_.push_back(mono);
+        sherpaChunk.push_back(mono);
     }
+    if (sherpaReady_ && sherpaMic_ && !sherpaChunk.empty())
+        sherpaMic_->acceptAudio(sherpaChunk.data(), static_cast<int>(sherpaChunk.size()), captureFormat_.sampleRate());
 }
 
 void MainWindow::processStreamingChunks()
@@ -1017,40 +1056,17 @@ void MainWindow::processStreamingChunks()
         return;
     }
 
-    // Low-latency voice segmentation: allow short phrases from 0.55 s,
-    // close on 180 ms silence, and retain a 3 s hard cap as a safety net.
-    // Reject silence and very low-level background noise before spending an online STT request.
-    auto containsSpeech = [](const std::vector<float>& audio, int rate) {
-        if (audio.empty() || rate <= 0) return false;
-        const size_t frame = std::max<size_t>(1, static_cast<size_t>(rate * 0.02));
-        int activeFrames = 0;
-        int consecutiveActive = 0;
-        int longestRun = 0;
-        for (size_t pos = 0; pos + frame <= audio.size(); pos += frame) {
-            long double energy = 0.0;
-            for (size_t i = pos; i < pos + frame; ++i)
-                energy += static_cast<long double>(audio[i]) * audio[i];
-            const double rms = std::sqrt(static_cast<double>(energy / frame));
-            if (rms >= 0.008) {
-                ++activeFrames;
-                ++consecutiveActive;
-                longestRun = std::max(longestRun, consecutiveActive);
-            } else {
-                consecutiveActive = 0;
-            }
-        }
-        // At least 120 ms of audible activity, including a short continuous voiced run.
-        return activeFrames >= 6 && longestRun >= 3;
-    };
+    // Voice activity segmentation: wait for at least 1.0 s, then prefer a
+    // 220 ms silence boundary; cap a segment at 3.0 s to bound latency.
     auto takeVoiceSegment = [flushTail](const std::vector<float>& source, size_t& offset,
                                         int sampleRate, std::vector<float>& out) {
         if (offset >= source.size() || sampleRate <= 0) return false;
         const size_t available = source.size() - offset;
-        const size_t minSamples = static_cast<size_t>(sampleRate * 0.55);
+        const size_t minSamples = static_cast<size_t>(sampleRate * 1.0);
         const size_t maxSamples = static_cast<size_t>(sampleRate * 3.0);
-        const size_t silenceSamples = static_cast<size_t>(sampleRate * 0.18);
+        const size_t silenceSamples = static_cast<size_t>(sampleRate * 0.22);
         if (available < minSamples && !flushTail) return false;
-        if (available < static_cast<size_t>(sampleRate * 0.35)) {
+        if (available < static_cast<size_t>(sampleRate * 0.55)) {
             if (flushTail) offset = source.size();
             return false;
         }
@@ -1110,15 +1126,14 @@ void MainWindow::processStreamingChunks()
 
     sttStatus_->setText("온라인 음성인식 중 · 음성 구간 분석 후 의미가 형성된 부분을 번역합니다...");
     transcriptionThread_ = QThread::create([this, micSegment = std::move(micSegment), pcSegment = std::move(pcSegment),
-        hasMic, hasPc, accountId, apiToken, micLanguage, pcLanguage, micSource, pcSource, micTarget, pcTarget, micRate, containsSpeech]() {
+        hasMic, hasPc, accountId, apiToken, micLanguage, pcLanguage, micSource, pcSource, micTarget, pcTarget, micRate]() {
         struct Item { QString label; QString source; QString translated; QString error; };
-        auto process = [accountId, apiToken, containsSpeech](const QString& label, const std::vector<float>& audio, int rate,
+        auto process = [accountId, apiToken](const QString& label, const std::vector<float>& audio, int rate,
                            const QString& sttLanguage, const QString& sourceLanguage, const QString& targetLanguage) -> Item {
             Item item; item.label = label;
             if (audio.empty()) return item;
             auto cleanedAudio = audio;
             suppressBackgroundNoise(cleanedAudio, rate);
-            if (!containsSpeech(cleanedAudio, rate)) return item;
             const auto stt = cloudflareTranscribe(cleanedAudio, rate, accountId, apiToken, sttLanguage);
             item.source = stt.text;
             if (!stt.success) { item.error = stt.error; return item; }
@@ -1159,8 +1174,9 @@ void MainWindow::processStreamingChunks()
                     } else {
                         translatedText_->append(item.label + " 번역 실패/대기: " + item.error);
                     }
+                } else if (!item.error.isEmpty()) {
+                    sourceText_->append(item.label + " 인식 오류: " + item.error);
                 }
-                // Empty recognition (silence/no speech) is intentionally invisible in both panes.
             }
             // Release already processed samples so long conversations do not grow memory without bound.
             if (micStreamOffset_ > 0) {
@@ -1184,7 +1200,7 @@ void MainWindow::processStreamingChunks()
 
 void MainWindow::transcribeCapturedAudio()
 {
-    // All processing is automatic while recording in v0.9.2.
+    // All processing is automatic while recording in v0.9.1.
     statusBar()->showMessage("실시간 처리 모드에서는 별도 일괄 변환이 필요하지 않습니다.", 3000);
 }
 

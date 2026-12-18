@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(DragonMale_Translate VERSION 0.9.2 LANGUAGES CXX)
+project(DragonMale_Translate VERSION 0.10.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -16,6 +16,8 @@ add_executable(DragonMale_Translate
     src/core/AppController.cpp
     src/core/AppController.h
     src/core/SettingsStore.cpp
+    src/adapters/sherpa/SherpaOnnxStreamingStt.cpp
+    src/adapters/sherpa/SherpaOnnxStreamingStt.h
     src/core/SettingsStore.h
     src/audio/AudioEngine.h
     src/audio/WasapiLoopbackCapture.cpp
@@ -33,4 +35,20 @@ if(MSVC)
     target_compile_options(DragonMale_Translate PRIVATE /W4 /permissive-)
 else()
     target_compile_options(DragonMale_Translate PRIVATE -Wall -Wextra -Wpedantic)
+endif()
+
+# Optional Sherpa-ONNX native runtime. Set SHERPA_ONNX_ROOT to a folder
+# containing include/sherpa-onnx/c-api/c-api.h and the import library.
+set(SHERPA_ONNX_ROOT "" CACHE PATH "Sherpa-ONNX SDK root")
+if(SHERPA_ONNX_ROOT)
+    find_path(SHERPA_ONNX_INCLUDE_DIR sherpa-onnx/c-api/c-api.h
+        PATHS "${SHERPA_ONNX_ROOT}/include" NO_DEFAULT_PATH)
+    find_library(SHERPA_ONNX_LIBRARY NAMES sherpa-onnx sherpa-onnx-c-api
+        PATHS "${SHERPA_ONNX_ROOT}/lib" "${SHERPA_ONNX_ROOT}/lib64" NO_DEFAULT_PATH)
+    if(NOT SHERPA_ONNX_INCLUDE_DIR OR NOT SHERPA_ONNX_LIBRARY)
+        message(FATAL_ERROR "SHERPA_ONNX_ROOT must contain the Sherpa-ONNX C API header and library")
+    endif()
+    target_include_directories(DragonMale_Translate PRIVATE "${SHERPA_ONNX_INCLUDE_DIR}")
+    target_link_libraries(DragonMale_Translate PRIVATE "${SHERPA_ONNX_LIBRARY}")
+    target_compile_definitions(DragonMale_Translate PRIVATE DMT_WITH_SHERPA_ONNX=1)
 endif()

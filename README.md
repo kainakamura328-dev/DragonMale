@@ -1,9 +1,17 @@
-# DragonMale Translate — v0.9.2
+# DragonMale Translate — v0.10.0
 
 Windows 11 x64 / C++20 / Qt 6.4+ 실시간 양방향 **문자 통역** 프로젝트입니다.
 이번 버전은 음성생성(TTS)을 포함하지 않습니다.
 
-## v0.9.2 변경 사항
+## v0.10.0 — 2-Track 기반 작업
+
+이번 소스에는 Sherpa-ONNX 온라인 스트리밍 C API 어댑터와 선택적 CMake 연결 옵션이 추가되었습니다. 단, 이 어댑터는 아직 마이크/PC 오디오 캡처와 자막 UI에 연결되지 않았으며, 한국어·영어 모델 파일과 Sherpa-ONNX SDK도 포함되어 있지 않습니다. 따라서 현재 실행 경로는 여전히 Cloudflare Whisper 구간 인식 + MyMemory 문자 번역입니다. Cerebras 및 CosyVoice 2도 아직 연결되지 않았습니다.
+
+자세한 구현 경계와 다음 작업은 `docs/IMPLEMENTATION_STATUS.md`, 목표 파이프라인은 `docs/DUAL_TRACK_ARCHITECTURE.md`를 참조하세요.
+
+Sherpa-ONNX SDK를 준비한 뒤 CMake 구성 시 `-DSHERPA_ONNX_ROOT=<SDK 경로>`를 지정하면 어댑터를 빌드 대상으로 포함합니다. 모델 디렉터리는 `encoder.onnx`, `decoder.onnx`, `joiner.onnx`, `tokens.txt`를 포함하는 호환 streaming transducer 패키지여야 합니다.
+
+## v0.9.1 변경 사항
 
 - 기존 대시보드와 Qt 오디오 입력, WASAPI 시스템 오디오 캡처를 유지했습니다.
 - 로컬 Whisper 모델과 150MB 모델 다운로드 절차를 제거했습니다.
@@ -71,4 +79,22 @@ PowerShell에서 프로젝트 폴더의 `scripts/build_windows.ps1` 실행:
 
 ## 검증 상태
 
-소스 수정은 v0.9.2으로 반영했지만, 이 작업 환경에서는 Windows Qt/MSVC 빌드와 실제 마이크/PC 오디오 시험을 수행하지 못했습니다. 따라서 EXE 실행 성공, Cloudflare 계정 연결 성공, 실제 지연시간 및 번역 정확도는 아직 검증되지 않았습니다.
+소스 수정은 v0.9.1으로 반영했지만, 이 작업 환경에서는 Windows Qt/MSVC 빌드와 실제 마이크/PC 오디오 시험을 수행하지 못했습니다. 따라서 EXE 실행 성공, Cloudflare 계정 연결 성공, 실제 지연시간 및 번역 정확도는 아직 검증되지 않았습니다.
+
+
+## Sherpa-ONNX real-time local captions (v0.10.0)
+
+To enable local partial captions, build with the Windows Sherpa-ONNX C API SDK using `-DSHERPA_ONNX_ROOT=<sdk-folder>`. Place language-specific online transducer models next to the executable:
+
+```text
+models/sherpa-onnx/ko/encoder.onnx
+models/sherpa-onnx/ko/decoder.onnx
+models/sherpa-onnx/ko/joiner.onnx
+models/sherpa-onnx/ko/tokens.txt
+models/sherpa-onnx/en/encoder.onnx
+models/sherpa-onnx/en/decoder.onnx
+models/sherpa-onnx/en/joiner.onnx
+models/sherpa-onnx/en/tokens.txt
+```
+
+Create additional language folders for other configured languages. The microphone uses the selected input language folder; PC loopback uses the selected partner/output language folder. The source archive does not include third-party model weights or DLLs. Cloudflare credentials remain necessary for the existing online final-recognition and translation path.

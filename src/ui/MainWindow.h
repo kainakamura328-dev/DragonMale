@@ -7,6 +7,7 @@
 #include <vector>
 #include <memory>
 #include "audio/WasapiLoopbackCapture.h"
+#include "adapters/sherpa/SherpaOnnxStreamingStt.h"
 
 class QLabel;
 class QComboBox;
@@ -57,6 +58,11 @@ private:
     QLabel *pcAudioStatus_{};
     std::unique_ptr<WasapiLoopbackCapture> pcLoopback_;
     std::vector<float> capturedPcSamples_;
+    std::unique_ptr<SherpaOnnxStreamingStt> sherpaMic_;
+    std::unique_ptr<SherpaOnnxStreamingStt> sherpaPc_;
+    bool sherpaReady_ = false;
+    QString lastMicPartial_;
+    QString lastPcPartial_;
     QPushButton *micStartButton_{};
     QPushButton *micStopButton_{};
     QAudioSource *audioSource_{};
