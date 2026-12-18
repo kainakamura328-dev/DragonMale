@@ -3,6 +3,7 @@
 #include <QFileInfo>
 #include <QByteArray>
 #include <algorithm>
+#include <QStringList>
 
 SherpaOnnxStreamingStt::SherpaOnnxStreamingStt(QObject *parent) : QObject(parent) {}
 
@@ -18,9 +19,18 @@ bool SherpaOnnxStreamingStt::initialize(const QString &modelDirectory, int cpuTh
 {
 #ifdef DMT_WITH_SHERPA_ONNX
     const QDir dir(modelDirectory);
-    const QString encoder = dir.filePath("encoder.onnx");
-    const QString decoder = dir.filePath("decoder.onnx");
-    const QString joiner = dir.filePath("joiner.onnx");
+    auto findModel = [&dir](const QString &plain, const QString &prefix) {
+        const QString direct = dir.filePath(plain);
+        if (QFileInfo::exists(direct)) return direct;
+        QStringList candidates = dir.entryList({prefix + QStringLiteral("*.int8.onnx")}, QDir::Files, QDir::Name);
+        if (candidates.isEmpty()) candidates = dir.entryList({prefix + QStringLiteral("*.onnx")}, QDir::Files, QDir::Name);
+        if (candidates.isEmpty()) return QString();
+        // Prefer int8 encoder/joiner for lower RAM/VRAM; decoder often ships fp32 only.
+        return dir.filePath(candidates.first());
+    };
+    const QString encoder = findModel(QStringLiteral("encoder.onnx"), QStringLiteral("encoder"));
+    const QString decoder = findModel(QStringLiteral("decoder.onnx"), QStringLiteral("decoder"));
+    const QString joiner = findModel(QStringLiteral("joiner.onnx"), QStringLiteral("joiner"));
     const QString tokens = dir.filePath("tokens.txt");
     for (const QString &file : {encoder, decoder, joiner, tokens}) {
         if (!QFileInfo::exists(file)) {

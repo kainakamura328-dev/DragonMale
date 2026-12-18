@@ -1,4 +1,4 @@
-name: Windows EXE build
+name: Windows CPU Edition build
 
 on:
   workflow_dispatch:
@@ -10,7 +10,7 @@ permissions:
 
 jobs:
   build:
-    name: Build Windows x64 portable app
+    name: Build Windows x64 CPU Edition
     runs-on: windows-2022
     steps:
       - name: Checkout source
@@ -26,29 +26,36 @@ jobs:
           cache: true
           modules: 'qtmultimedia'
 
+      - name: Download Sherpa-ONNX CPU SDK
+        shell: pwsh
+        run: ./scripts/prepare_sherpa_cpu.ps1
+
+      - name: Download Korean and English streaming models
+        shell: pwsh
+        run: ./scripts/download_models.ps1 -Languages ko,en
+
       - name: Configure CMake
-        run: cmake -S . -B build -G "Visual Studio 17 2022" -A x64 -DCMAKE_BUILD_TYPE=Release
+        run: cmake -S . -B build -G "Visual Studio 17 2022" -A x64 -DCMAKE_BUILD_TYPE=Release -DDMT_STT_PROVIDER=CPU -DSHERPA_ONNX_ROOT=external/sherpa-onnx-sdk
 
       - name: Build Release
         run: cmake --build build --config Release --parallel 2
 
-      - name: Package Qt runtime
+      - name: Package portable app
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force dist | Out-Null
           Copy-Item build/Release/DragonMale_Translate.exe dist/
+          Copy-Item models dist/models -Recurse -Force
+          Get-ChildItem external -Filter '*.dll' -File -Recurse | ForEach-Object { Copy-Item $_.FullName dist/ -Force }
           windeployqt --release --no-translations dist/DragonMale_Translate.exe
-          $qtPlugins = (qmake -query QT_INSTALL_PLUGINS).Trim()
-          New-Item -ItemType Directory -Force dist/plugins | Out-Null
-          Copy-Item (Join-Path $qtPlugins 'multimedia') dist/plugins -Recurse -Force
           if (!(Test-Path dist/DragonMale_Translate.exe)) { throw 'EXE was not created.' }
-          if (!(Test-Path dist/plugins/multimedia)) { throw 'Qt Multimedia plugin folder was not deployed.' }
-          if (Test-Path (Join-Path $qtPlugins 'tls')) { Copy-Item (Join-Path $qtPlugins 'tls') dist/plugins -Recurse -Force }
+          if (!(Test-Path dist/models/sherpa-onnx/ko/tokens.txt)) { throw 'Korean model package missing.' }
+          if (!(Test-Path dist/models/sherpa-onnx/en/tokens.txt)) { throw 'English model package missing.' }
 
-      - name: Upload portable Windows build
+      - name: Upload CPU Edition
         uses: actions/upload-artifact@v4
         with:
-          name: DragonMale-Translate-Windows-x64
+          name: DragonMale-Translate-CPU-Windows-x64
           path: dist/
           if-no-files-found: error
           retention-days: 14

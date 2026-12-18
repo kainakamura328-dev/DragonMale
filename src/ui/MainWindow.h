@@ -8,6 +8,8 @@
 #include <memory>
 #include "audio/WasapiLoopbackCapture.h"
 #include "adapters/sherpa/SherpaOnnxStreamingStt.h"
+#include "core/SemanticChunker.h"
+#include <QQueue>
 
 class QLabel;
 class QComboBox;
@@ -46,6 +48,8 @@ private:
     void transcribeCapturedAudio();
     void processStreamingChunks();
     void appendHistoryEntry(const QString &source, const QString &translation);
+    struct PendingTranslation { QString label, text, sourceLanguage, targetLanguage; };
+    void updateLiveCaptions();
 
     AppController *controller_{};
     QLabel *connectionStatus_{};
@@ -57,26 +61,31 @@ private:
     QCheckBox *pcLoopbackEnabled_{};
     QLabel *pcAudioStatus_{};
     std::unique_ptr<WasapiLoopbackCapture> pcLoopback_;
-    std::vector<float> capturedPcSamples_;
-    std::unique_ptr<SherpaOnnxStreamingStt> sherpaMic_;
-    std::unique_ptr<SherpaOnnxStreamingStt> sherpaPc_;
+    SherpaOnnxStreamingStt *sherpaMic_ = nullptr;
+    SherpaOnnxStreamingStt *sherpaPc_ = nullptr;
+    QThread *sherpaMicThread_ = nullptr;
+    QThread *sherpaPcThread_ = nullptr;
     bool sherpaReady_ = false;
     QString lastMicPartial_;
     QString lastPcPartial_;
+    QString micPartialText_;
+    QString pcPartialText_;
+    bool micEndpointPending_ = false;
+    bool pcEndpointPending_ = false;
+    SemanticChunker micSemanticChunker_;
+    SemanticChunker pcSemanticChunker_;
+    QQueue<PendingTranslation> translationQueue_;
     QPushButton *micStartButton_{};
     QPushButton *micStopButton_{};
     QAudioSource *audioSource_{};
     QIODevice *audioInputDevice_{};
     QTimer *audioTimer_{};
     QTimer *streamingTimer_{};
-    size_t micStreamOffset_{};
-    size_t pcStreamOffset_{};
     bool streamingCaptureActive_ = false;
     QMediaDevices *mediaDevices_{};
     QAudioFormat::SampleFormat audioSampleFormat_{QAudioFormat::Int16};
     QAudioFormat captureFormat_;
     QByteArray pendingAudioBytes_;
-    std::vector<float> capturedMonoSamples_;
     QLineEdit *cloudflareAccountIdEdit_{};
     QLineEdit *cloudflareApiTokenEdit_{};
     QPushButton *transcribeButton_{};

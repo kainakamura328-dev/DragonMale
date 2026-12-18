@@ -1,34 +1,12 @@
-# 실시간 STT/번역 시험 — 0.9.1
+# Local STT and semantic translation test
 
-## 연결 준비
-1. Cloudflare 계정에서 Workers AI 사용이 가능한지 확인합니다.
-2. Workers AI 권한이 있는 API Token과 Account ID를 준비합니다.
-3. Cloudflare 계정이 Free 상태이고 유료 Workers 플랜/결제수단이 연결되지 않았는지 직접 확인합니다.
-4. 앱의 음성 및 화자 화면에서 Account ID와 API Token을 입력하고 저장합니다.
-5. 입력 언어와 출력 언어를 지정합니다. 양방향 번역에서는 입력 언어를 자동 감지가 아닌 실제 언어로 선택해야 합니다.
-
-## 시험
-1. PC 오디오 수집 옵션을 켜고 마이크 장치를 선택합니다.
-2. 대시보드에서 `동시 수집 시작`을 누릅니다.
-3. 마이크로 말하고 동시에 PC에서 상대방 음성을 재생합니다.
-4. VAD가 무음 경계를 감지하거나 최대 3초 구간이 모이면 온라인 STT 요청이 전송됩니다.
-5. 인식된 원문과 해당 구간의 MyMemory 번역이 각각 표시되는지 확인합니다.
-6. `[내 마이크]`와 `[상대방 · PC 출력]` 라벨이 구분되는지 확인합니다.
-7. 수집 중지 후 남은 구간 처리 결과를 확인합니다.
-
-## 주의 및 검증 항목
-- Cloudflare Whisper Large-v3 Turbo는 공식 카탈로그에서 Batch 모델로 분류됩니다. 따라서 단어별 interim 결과가 아닌 짧은 구간 단위 업로드 방식입니다.
-- 음성 구간 길이, 네트워크, STT 처리시간, MyMemory 응답시간에 따라 지연이 달라집니다.
-- 음성인식 및 번역 정확도는 실제 대화 환경에서 검증해야 합니다.
-- Cloudflare 무료 할당량을 초과하면 요청이 실패하며 유료 API로 전환하지 않습니다.
-- PC 출력 캡처는 Windows 기본 출력 장치의 시스템 믹스입니다. 헤드폰 사용을 권장합니다.
-
-
-## v0.9.1 양방향 언어 시험
-1. 내 언어=한국어, 상대방 언어=English로 설정한다.
-2. PC에서 영어 음성을 재생한다. PC 출력 인식 문자는 영어여야 하며 번역 결과는 한국어여야 한다.
-3. 마이크에 한국어로 말한다. 마이크 인식 문자는 한국어여야 하며 번역 결과는 영어여야 한다.
-4. 반대로 언어를 설정해도 동일하게 각 스트림의 번역 방향이 반대로 바뀌는지 확인한다.
-5. 조용한 환경과 팬/키보드 소음 환경에서 음성 누락·오인식 여부를 비교한다.
-
-소음 억제는 저주파 제거와 부드러운 게이트 방식이다. 음악·키보드처럼 음성과 겹치는 소리를 완전히 제거하는 신경망 노이즈 제거기는 아니며, 실제 장치별 시험이 필요하다.
+1. Install the Sherpa-ONNX C API runtime and the two selected language models.
+2. Enter Cloudflare Account ID and an API token with Workers AI permission for text translation.
+3. Select the user's language and partner's language.
+4. Start microphone and PC loopback capture.
+5. Confirm that partial captions update locally on each independent track.
+6. Speak a short incomplete phrase: it should remain provisional and should not trigger a translation request.
+7. Complete the clause or pause at a complete thought: only that committed text should be translated.
+8. Confirm each committed phrase appears once under the matching track.
+9. Disconnect the network: local captions should continue, while online translation reports a network error.
+10. Confirm no audio is uploaded to Cloudflare.

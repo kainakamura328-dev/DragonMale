@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(DragonMale_Translate VERSION 0.11.0 LANGUAGES CXX)
+project(DragonMale_Translate VERSION 0.12.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -16,6 +16,7 @@ add_executable(DragonMale_Translate
     src/core/AppController.cpp
     src/core/AppController.h
     src/core/SettingsStore.cpp
+    src/core/SemanticChunker.h
     src/adapters/sherpa/SherpaOnnxStreamingStt.cpp
     src/adapters/sherpa/SherpaOnnxStreamingStt.h
     src/core/SettingsStore.h
@@ -67,5 +68,5 @@ if(SHERPA_ONNX_ROOT)
     target_link_libraries(DragonMale_Translate PRIVATE "${SHERPA_ONNX_LIBRARY}")
     target_compile_definitions(DragonMale_Translate PRIVATE DMT_WITH_SHERPA_ONNX=1)
 else()
-    message(WARNING "Sherpa-ONNX SDK not configured: local STT will be disabled; only the existing cloud STT/translation path will be available.")
+    message(WARNING "Sherpa-ONNX SDK not configured: local STT will be disabled; local STT is unavailable and recording will be blocked until the Sherpa SDK is configured.")
 endif()

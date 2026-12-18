@@ -1,45 +1,22 @@
-# v0.11.0 implementation status
+# v0.12.0 implementation status — semantic live translation
 
-## Included in this source package
-- Preserves independent microphone capture and Windows WASAPI system-loopback capture.
-- Creates separate Sherpa-ONNX online recognizers for microphone and PC audio when the SDK and matching language models are installed.
-- Feeds microphone mono audio (resampled to 16 kHz) and PC loopback mono 16 kHz audio to their respective local streams.
-- Shows changing partial hypotheses in the source-text area. These are provisional captions, not guaranteed word-by-word streaming.
-- Preserves Cloudflare Workers AI Whisper Large-v3-Turbo as the existing cloud segment/final recognition path.
-- Preserves MyMemory as the currently wired text-translation path.
-- Adds selectable local Sherpa execution provider at build time: CPU or CUDA. The CUDA build retries CPU initialization if CUDA recognizer creation fails.
-- No paid-provider fallback, automatic subscription, or automatic billing path is added.
+## Implemented in source
+- Microphone and Windows WASAPI system audio are independently captured.
+- Both tracks are fed to separate local Sherpa-ONNX online recognizers; no audio is uploaded for recognition.
+- Sherpa partial hypotheses are shown as provisional live captions.
+- A semantic chunk gate accumulates the changing hypothesis and commits only at punctuation/clause boundaries, a stable grammatically plausible pause, or the recognizer endpoint. It avoids translating every partial update.
+- Committed chunks are queued and translated asynchronously using Cloudflare Workers AI `@cf/meta/m2m100-1.2b`.
+- Each track has its own source/target language direction and translation label.
+- Duplicate partial hypotheses are not independently translated; the chunker tracks already committed text.
+- Cloudflare Whisper audio transcription and MyMemory are no longer in the active live path.
+- No TTS is included. No audio is sent to Cloudflare for STT.
+- HTTP 429 and service errors stop that translation request; there is no paid-provider fallback.
 
-## CPU Edition
-- Configure with `-DDMT_STT_PROVIDER=CPU`.
-- Requires a CPU-enabled Sherpa-ONNX Windows x64 SDK/runtime and compatible streaming model files to activate local STT.
-- Runs local recognition on CPU; does not require NVIDIA hardware.
+## Important limitations / verification
+- The semantic gate is a local linguistic/stability heuristic, not a separate LLM semantic-classification request. It uses punctuation, stable pauses and incomplete-ending guards to avoid fragment spam. It requires real conversation testing and tuning.
+- Cloudflare M2M100 is a neural translation model. Cloudflare currently lists a unit price; free allowance and billing settings depend on the user's account. The application does not switch providers or intentionally upgrade a plan. Keep billing disabled/payment method absent if maintaining a strict zero-cost policy.
+- The C++ Sherpa recognizer still needs a compatible Windows x64 SDK/runtime and matching streaming model files. `scripts/build_windows.ps1` runs `scripts/download_models.ps1` to download the documented Korean and English streaming models automatically; the downloader can also be run separately. The app refuses to fall back to cloud audio transcription if local models are missing. The CPU SDK has a preparation helper; CUDA requires a CUDA-enabled Sherpa build and compatible CUDA/cuDNN runtime.
+- The current capture callback still invokes Sherpa decode synchronously; moving decode to dedicated worker threads remains a required optimization before production use.
+- No Windows Qt/MSVC build, model runtime test, or real-time latency benchmark has been performed in this environment. No EXE is included.
 
-## NVIDIA Edition
-- Configure with `-DDMT_STT_PROVIDER=CUDA`.
-- Requires an NVIDIA GPU, CUDA-enabled Sherpa-ONNX Windows x64 SDK/runtime, and matching CUDA/cuDNN runtime DLLs.
-- Requests Sherpa provider `cuda`; if CUDA recognizer initialization fails, retries with `cpu`.
-- The NVIDIA RTX 5050 8GB is the target hardware profile, but actual speed and memory headroom must be measured on the user's PC.
-
-## Required model layout
-Each configured language needs a compatible online transducer model directory beside the executable:
-
-```text
-models/sherpa-onnx/ko/encoder.onnx
-models/sherpa-onnx/ko/decoder.onnx
-models/sherpa-onnx/ko/joiner.onnx
-models/sherpa-onnx/ko/tokens.txt
-models/sherpa-onnx/en/encoder.onnx
-models/sherpa-onnx/en/decoder.onnx
-models/sherpa-onnx/en/joiner.onnx
-models/sherpa-onnx/en/tokens.txt
-```
-
-The SDK and model weights are not bundled in these source archives. Model compatibility and language coverage must be verified for each selected language.
-
-## Limitations and verification
-- The Sherpa partial-caption path is local; it does not yet feed partial semantic units into the translation service. Current text translation still starts from the existing Cloudflare recognized segments and MyMemory path.
-- Cloudflare Whisper Large-v3-Turbo is a batch endpoint, not token-level WebSocket streaming.
-- The Sherpa decode calls currently occur from the capture callbacks; moving inference to dedicated worker threads is a required stability/performance improvement before calling this production-ready.
-- Two independent recognizers load two model instances. NVIDIA VRAM use depends on the selected models and must be measured.
-- No Windows Qt/MSVC build or actual CUDA runtime test has been performed in this environment. No EXE is included.
+- The included model downloader covers the documented Korean and English streaming transducer models only; other language choices require a matching model.

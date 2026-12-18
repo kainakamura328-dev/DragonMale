@@ -14,6 +14,16 @@ if (-not (Get-Command cmake -ErrorAction SilentlyContinue)) {
     throw 'CMake가 없습니다. Visual Studio 2022의 C++ 데스크톱 개발 워크로드와 CMake를 설치하세요.'
 }
 
+# Prepare language models automatically. The application stores them locally.
+& (Join-Path $PSScriptRoot 'download_models.ps1') -Languages @('ko','en')
+if ($SttProvider -eq 'CPU' -and !$SherpaOnnxRoot) {
+    & (Join-Path $PSScriptRoot 'prepare_sherpa_cpu.ps1')
+    $SherpaOnnxRoot = Join-Path $root 'external\sherpa-onnx-sdk'
+}
+if ($SttProvider -eq 'CUDA' -and !$SherpaOnnxRoot) {
+    throw 'NVIDIA Edition에는 CUDA 12.x와 cuDNN으로 빌드한 Sherpa-ONNX SDK 경로가 필요합니다. docs\NVIDIA_BUILD.md를 확인하고 -SherpaOnnxRoot로 지정하세요.'
+}
+
 $qtCandidates = @()
 if ($env:Qt6_DIR) { $qtCandidates += $env:Qt6_DIR }
 if ($env:CMAKE_PREFIX_PATH) { $qtCandidates += $env:CMAKE_PREFIX_PATH }
@@ -42,7 +52,7 @@ if ($SherpaOnnxRoot) {
     }
     $cmakeArgs += "-DSHERPA_ONNX_ROOT=$SherpaOnnxRoot"
 } else {
-    Write-Warning 'SHERPA_ONNX_ROOT가 지정되지 않았습니다. 이 빌드에는 로컬 Sherpa STT가 포함되지 않고 기존 온라인 STT 경로만 사용됩니다.'
+    throw 'Sherpa-ONNX SDK가 필요합니다. 로컬 음성인식 없이 빌드하지 않습니다.'
 }
 & cmake @cmakeArgs
 cmake --build $buildDir --config Release
@@ -54,6 +64,8 @@ if (Test-Path $distDir) { Remove-Item $distDir -Recurse -Force }
 New-Item -ItemType Directory -Path $distDir | Out-Null
 Copy-Item $exe $distDir
 if ($SherpaOnnxRoot) {
+    $externalDlls = Join-Path $root 'external'
+    if (Test-Path $externalDlls) { Get-ChildItem $externalDlls -Filter '*.dll' -File | ForEach-Object { Copy-Item $_.FullName $distDir -Force } }
     foreach ($dllFolder in @((Join-Path $SherpaOnnxRoot 'bin'), (Join-Path $SherpaOnnxRoot 'lib'))) {
         if (Test-Path $dllFolder) {
             Get-ChildItem $dllFolder -Filter '*.dll' -File | ForEach-Object {

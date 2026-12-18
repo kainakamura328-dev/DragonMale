@@ -1,14 +1,5 @@
-# Sherpa-ONNX model files
+# Sherpa-ONNX model directory
 
-Place one compatible streaming transducer model in each language folder, for example:
+Place one compatible streaming transducer model per source language here. The runtime accepts either generic names (`encoder.onnx`, `decoder.onnx`, `joiner.onnx`) or official Sherpa names such as `encoder-epoch-99-avg-1.int8.onnx`. Keep `tokens.txt` beside them.
 
-- `ko/encoder.onnx`
-- `ko/decoder.onnx`
-- `ko/joiner.onnx`
-- `ko/tokens.txt`
-- `en/encoder.onnx`
-- `en/decoder.onnx`
-- `en/joiner.onnx`
-- `en/tokens.txt`
-
-Use model packages explicitly marked for Sherpa-ONNX online/streaming transducer recognition. Arbitrary offline Whisper ONNX files are not compatible with this adapter. Model weights are not included in this source package.
+Suggested official streaming model references are listed in the Sherpa-ONNX pretrained model documentation. Verify language/model support and accuracy before use.
