@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(DragonMale_Translate VERSION 0.5.1 LANGUAGES CXX)
+project(DragonMale_Translate VERSION 0.8.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -7,7 +7,7 @@ set(CMAKE_AUTOMOC ON)
 set(CMAKE_AUTOUIC ON)
 set(CMAKE_AUTORCC ON)
 
-find_package(Qt6 6.4 REQUIRED COMPONENTS Widgets Multimedia)
+find_package(Qt6 6.4 REQUIRED COMPONENTS Widgets Multimedia Network)
 
 include(FetchContent)
 set(BUILD_SHARED_LIBS OFF CACHE BOOL "Build static dependencies" FORCE)
@@ -36,10 +36,15 @@ add_executable(DragonMale_Translate
     src/ai/WhisperTranscriber.cpp
     src/ai/WhisperTranscriber.h
     src/audio/AudioEngine.h
+    src/audio/WasapiLoopbackCapture.cpp
+    src/audio/WasapiLoopbackCapture.h
     src/adapters/telegram/TelegramAdapter.h
 )
 
-target_link_libraries(DragonMale_Translate PRIVATE Qt6::Widgets Qt6::Multimedia whisper)
+target_link_libraries(DragonMale_Translate PRIVATE Qt6::Widgets Qt6::Multimedia Qt6::Network whisper)
+if(WIN32)
+    target_link_libraries(DragonMale_Translate PRIVATE ole32 uuid)
+endif()
 target_include_directories(DragonMale_Translate PRIVATE src)
 
 if(MSVC)

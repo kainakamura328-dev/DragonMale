@@ -9,8 +9,9 @@ struct AppSettings {
     bool speakerAdaptation = true;
     bool autoSpeed = true;
     bool autoSend = false;
-    QString inputLanguage = "자동 감지";
-    QString outputLanguage = "한국어";
+    bool capturePcAudio = true;
+    QString inputLanguage = "한국어";
+    QString outputLanguage = "English";
     QString sttModelPath = "models/ggml-base.bin";
 };
 

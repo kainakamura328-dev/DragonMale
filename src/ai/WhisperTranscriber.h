@@ -7,6 +7,7 @@ struct TranscriptionResult {
     bool success = false;
     QString text;
     QString error;
+    QString detectedLanguage;
 };
 
 class WhisperTranscriber final {

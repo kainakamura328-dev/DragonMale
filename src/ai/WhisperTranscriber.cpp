@@ -7,6 +7,17 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <mutex>
+
+namespace {
+struct WhisperModelCache {
+    std::mutex mutex;
+    whisper_context *context = nullptr;
+    QByteArray path;
+    ~WhisperModelCache() { if (context) whisper_free(context); }
+};
+WhisperModelCache& modelCache() { static WhisperModelCache cache; return cache; }
+}
 
 TranscriptionResult WhisperTranscriber::transcribe(const QString &modelPath,
                                                     const std::vector<float> &monoSamples,
@@ -48,10 +59,19 @@ TranscriptionResult WhisperTranscriber::transcribe(const QString &modelPath,
         return result;
     }
 
+    // Keep one CPU Whisper context alive between streaming chunks. Re-loading the
+    // model for every 4-second segment would add substantial latency and memory churn.
+    auto& cache = modelCache();
+    std::lock_guard<std::mutex> lock(cache.mutex);
     const QByteArray modelPathUtf8 = QFileInfo(modelPath).absoluteFilePath().toUtf8();
-    whisper_context_params contextParams = whisper_context_default_params();
-    contextParams.use_gpu = false; // CPU-only: this PC has no discrete GPU.
-    whisper_context *context = whisper_init_from_file_with_params(modelPathUtf8.constData(), contextParams);
+    if (!cache.context || cache.path != modelPathUtf8) {
+        if (cache.context) { whisper_free(cache.context); cache.context = nullptr; }
+        whisper_context_params contextParams = whisper_context_default_params();
+        contextParams.use_gpu = false; // CPU-only: this PC has no discrete GPU.
+        cache.context = whisper_init_from_file_with_params(modelPathUtf8.constData(), contextParams);
+        cache.path = modelPathUtf8;
+    }
+    whisper_context *context = cache.context;
     if (!context) {
         result.error = QStringLiteral("Whisper 모델을 불러오지 못했습니다. 모델 파일이 완전히 다운로드되었는지 확인하세요.");
         return result;
@@ -71,7 +91,6 @@ TranscriptionResult WhisperTranscriber::transcribe(const QString &modelPath,
     const int status = whisper_full(context, params, samples.data(), static_cast<int>(samples.size()));
     if (status != 0) {
         result.error = QStringLiteral("음성 인식 처리에 실패했습니다. 다시 시도하세요.");
-        whisper_free(context);
         return result;
     }
 
@@ -83,10 +102,14 @@ TranscriptionResult WhisperTranscriber::transcribe(const QString &modelPath,
             segments.push_back(QString::fromUtf8(segment).trimmed());
     }
     result.text = segments.join(QStringLiteral(" ")).trimmed();
+    const int detectedId = whisper_full_lang_id(context);
+    if (detectedId >= 0) {
+        const char *detectedCode = whisper_lang_str(detectedId);
+        if (detectedCode) result.detectedLanguage = QString::fromLatin1(detectedCode);
+    }
     result.success = !result.text.isEmpty();
     if (!result.success)
         result.error = QStringLiteral("음성에서 인식할 수 있는 문장을 찾지 못했습니다.");
 
-    whisper_free(context);
     return result;
 }

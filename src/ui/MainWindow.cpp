@@ -16,6 +16,8 @@
 #include <QByteArray>
 #include <QtGlobal>
 #include <cmath>
+#include <algorithm>
+#include <cstddef>
 #include <cstring>
 #include <QComboBox>
 #include <QDoubleSpinBox>
@@ -43,9 +45,21 @@
 #include <QFileInfo>
 #include <QMetaObject>
 #include <QProcess>
+#include <QNetworkAccessManager>
+#include <QNetworkRequest>
+#include <QNetworkReply>
+#include <QUrl>
+#include <QUrlQuery>
+#include <QEventLoop>
+#include <QTimer>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QMap>
+#include <QPair>
 #include <QCoreApplication>
 #include <limits>
 #include <QTableWidgetItem>
+#include <QStringList>
 #include <QAbstractItemView>
 #include <utility>
 
@@ -74,6 +88,10 @@ MainWindow::MainWindow(QWidget *parent)
     resize(1320, 920);
     buildUi();
     loadSettings();
+    streamingTimer_ = new QTimer(this);
+    streamingTimer_->setInterval(500);
+    connect(streamingTimer_, &QTimer::timeout, this, &MainWindow::processStreamingChunks);
+    connect(pcLoopbackEnabled_, &QCheckBox::toggled, this, [this] { saveSettings(); });
     audioTimer_->setInterval(250);
     connect(audioTimer_, &QTimer::timeout, this, [this] {
         if (audioSource_ && audioSource_->state() == QtAudio::ActiveState) {
@@ -183,11 +201,11 @@ void MainWindow::buildUi()
     sideInfoLayout->setContentsMargins(13, 13, 13, 13);
     auto *sideInfoTitle = new QLabel("현재 실행 모드"); sideInfoTitle->setObjectName("sectionTitle");
     auto *sideInfoValue = new QLabel("로컬 STT 지원"); sideInfoValue->setObjectName("pill");
-    auto *sideInfoText = makeCaption("마이크 입력과 로컬 음성인식을 지원합니다. 번역과 음성 출력은 후속 단계입니다.");
+    auto *sideInfoText = makeCaption("로컬 음성인식 후 무료 온라인 문자 번역을 제공합니다. 음성 출력은 후속 단계입니다.");
     sideInfoText->setWordWrap(true);
     sideInfoLayout->addWidget(sideInfoTitle); sideInfoLayout->addWidget(sideInfoValue); sideInfoLayout->addWidget(sideInfoText);
     sideLayout->addWidget(sideInfo);
-    auto *version = makeCaption("VERSION 0.5.0  •  WINDOWS 11");
+    auto *version = makeCaption("VERSION 0.8.0  •  WINDOWS 11");
     sideLayout->addWidget(version);
 
     rootLayout->addWidget(sidebar);
@@ -230,11 +248,13 @@ void MainWindow::buildUi()
     auto *languageCard = makeCard(content);
     auto *languageLayout = new QHBoxLayout(languageCard);
     languageLayout->setContentsMargins(18, 13, 18, 13);
-    auto *languageLabel = new QLabel("번역 방향"); languageLabel->setObjectName("sectionTitle");
+    auto *languageLabel = new QLabel("양방향 언어"); languageLabel->setObjectName("sectionTitle");
     inputLanguage_ = new QComboBox;
     inputLanguage_->addItems({"자동 감지", "한국어", "English", "日本語", "中文", "Deutsch", "Français", "Español", "Nederlands"});
     outputLanguage_ = new QComboBox;
     outputLanguage_->addItems({"한국어", "English", "日本語", "中文", "Deutsch", "Français", "Español", "Nederlands"});
+    inputLanguage_->setToolTip("내가 마이크로 말하는 언어이며, 상대방 음성의 번역 목표 언어이기도 합니다.");
+    outputLanguage_->setToolTip("상대방이 말하는 언어이며, 내 마이크 음성의 번역 목표 언어이기도 합니다.");
     auto *arrow = new QLabel("→"); arrow->setStyleSheet("color:#4bd6c2;font-size:19pt;font-weight:800;padding:0 10px;");
     languageLayout->addWidget(languageLabel); languageLayout->addStretch();
     languageLayout->addWidget(inputLanguage_); languageLayout->addWidget(arrow); languageLayout->addWidget(outputLanguage_);
@@ -254,11 +274,15 @@ void MainWindow::buildUi()
     audioDevice_->setMinimumWidth(280);
     audioDevice_->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
     auto *refreshMicButton = new QPushButton("장치 새로고침");
-    micStartButton_ = new QPushButton("마이크 시작"); micStartButton_->setObjectName("primary");
-    micStopButton_ = new QPushButton("중지"); micStopButton_->setEnabled(false);
+    pcLoopbackEnabled_ = new QCheckBox("PC에서 재생되는 상대방 음성도 동시에 수집");
+    pcLoopbackEnabled_->setChecked(true);
+    pcAudioStatus_ = new QLabel("●  PC 오디오 대기"); pcAudioStatus_->setObjectName("mutedPill");
     micControls->addWidget(makeCaption("입력 장치")); micControls->addWidget(audioDevice_, 1);
-    micControls->addWidget(refreshMicButton); micControls->addWidget(micStartButton_); micControls->addWidget(micStopButton_);
+    micControls->addWidget(refreshMicButton);
     micLayout->addLayout(micControls);
+    auto *pcAudioRow = new QHBoxLayout;
+    pcAudioRow->addWidget(pcLoopbackEnabled_); pcAudioRow->addStretch(); pcAudioRow->addWidget(pcAudioStatus_);
+    micLayout->addLayout(pcAudioRow);
     auto *meterRow = new QHBoxLayout;
     meterRow->addWidget(makeCaption("입력 레벨"));
     audioLevel_ = new QProgressBar; audioLevel_->setRange(0, 100); audioLevel_->setValue(0); audioLevel_->setTextVisible(false);
@@ -269,26 +293,57 @@ void MainWindow::buildUi()
     auto *sttHeader = new QHBoxLayout;
     sttHeader->addWidget(makeCaption("로컬 음성인식 모델 (Whisper)"));
     sttHeader->addStretch();
-    sttStatus_ = makeCaption("모델 파일을 지정한 뒤 녹음하고 문자 변환을 누르세요.");
-    sttHeader->addWidget(sttStatus_);
     micLayout->addLayout(sttHeader);
     auto *modelRow = new QHBoxLayout;
     modelPathEdit_ = new QLineEdit(QDir(QCoreApplication::applicationDirPath()).filePath("models/ggml-base.bin"));
     modelPathEdit_->setPlaceholderText("models/ggml-base.bin 모델 파일 경로");
     auto *browseModelButton = new QPushButton("모델 찾기");
     auto *downloadModelButton = new QPushButton("모델 다운로드");
-    transcribeButton_ = new QPushButton("녹음 음성 문자 변환");
-    transcribeButton_->setObjectName("primary");
-    transcribeButton_->setEnabled(false);
     modelRow->addWidget(modelPathEdit_, 1);
     modelRow->addWidget(downloadModelButton);
     modelRow->addWidget(browseModelButton);
-    modelRow->addWidget(transcribeButton_);
     micLayout->addLayout(modelRow);
-    auto *sttHint = makeCaption("음성인식은 PC 내부에서 실행되며 음성 파일을 외부로 보내지 않습니다. 변환은 녹음 중지가 끝난 뒤 실행됩니다.");
+    auto *sttHint = makeCaption("Whisper 모델은 PC에서 로컬로 실행됩니다. 녹음·번역 실행 버튼은 통역 대시보드에 있습니다.");
     sttHint->setWordWrap(true);
     micLayout->addWidget(sttHint);
     mainLayout->addWidget(micCard);
+
+    // Recording and translation actions live on the dashboard beside the live transcript.
+    auto *recordActionCard = makeCard(content);
+    auto *recordActionLayout = new QVBoxLayout(recordActionCard);
+    recordActionLayout->setContentsMargins(17, 13, 17, 13);
+    auto *recordActionHeader = new QHBoxLayout;
+    auto *recordActionTitle = new QLabel("마이크 + PC 오디오 동시 통역");
+    recordActionTitle->setObjectName("sectionTitle");
+    auto *recordActionHint = makeCaption("내 목소리와 PC에서 들리는 상대방 목소리를 별도 수집·인식·번역");
+    recordActionHeader->addWidget(recordActionTitle);
+    recordActionHeader->addSpacing(12);
+    recordActionHeader->addWidget(recordActionHint);
+    recordActionHeader->addStretch();
+    recordActionLayout->addLayout(recordActionHeader);
+
+    auto *recordActionButtons = new QHBoxLayout;
+    micStartButton_ = new QPushButton("●  동시 수집 시작");
+    micStartButton_->setObjectName("primary");
+    micStopButton_ = new QPushButton("■  수집 중지");
+    micStopButton_->setEnabled(false);
+    transcribeButton_ = new QPushButton("녹음 후 남은 구간 처리");
+    transcribeButton_->setObjectName("primary");
+    transcribeButton_->setEnabled(false);
+    transcribeButton_->setVisible(false); // Processing is automatic while recording.
+    recordActionButtons->addWidget(micStartButton_);
+    recordActionButtons->addWidget(micStopButton_);
+    recordActionButtons->addStretch();
+    recordActionButtons->addWidget(transcribeButton_);
+    recordActionLayout->addLayout(recordActionButtons);
+    sttStatus_ = makeCaption("대기 중 · 시작을 누르면 마이크와 PC 음성을 동시에 수집하고, 약 4초 단위로 음성인식과 번역을 진행합니다.");
+    sttStatus_->setWordWrap(true);
+    recordActionLayout->addWidget(sttStatus_);
+    auto *privacyHint = makeCaption("개인정보 안내: 마이크와 PC 출력 음성은 PC 내부 Whisper로 처리합니다. 번역을 위해 인식된 문자만 MyMemory 무료 온라인 서비스로 전송됩니다. PC 출력에는 다른 앱의 소리가 함께 포함될 수 있습니다.");
+    privacyHint->setWordWrap(true);
+    recordActionLayout->addWidget(privacyHint);
+    mainLayout->addWidget(recordActionCard);
+
     connect(browseModelButton, &QPushButton::clicked, this, [this] {
         const QString path = QFileDialog::getOpenFileName(this, "Whisper 모델 선택", QCoreApplication::applicationDirPath(), "Whisper 모델 (*.bin);;모든 파일 (*.*)");
         if (!path.isEmpty()) {
@@ -334,9 +389,9 @@ void MainWindow::buildUi()
         return card;
     };
     auto *sourceCard = makeTranscriptCard("원문", "SOURCE", &sourceText_);
-    sourceText_->setPlaceholderText("마이크 녹음 후 문자 변환을 실행하면 인식된 원문이 표시됩니다.");
+    sourceText_->setPlaceholderText("녹음 후 인식 및 온라인 번역을 실행하면 인식된 원문이 표시됩니다.");
     auto *translatedCard = makeTranscriptCard("번역 결과", "TRANSLATION", &translatedText_);
-    translatedText_->setPlaceholderText("음성인식(STT) 결과는 원문 칸에 표시됩니다. 다른 언어로 바꾸는 번역 엔진은 다음 개발 단계에서 연결합니다.");
+    translatedText_->setPlaceholderText("온라인 번역 결과가 여기에 표시됩니다.");
     transcriptRow->addWidget(sourceCard, 1); transcriptRow->addWidget(translatedCard, 1);
     mainLayout->addLayout(transcriptRow, 1);
 
@@ -599,6 +654,14 @@ void MainWindow::refreshAudioDevices()
 void MainWindow::startMicrophone()
 {
     if (audioSource_) return;
+    if (!QFileInfo::exists(modelPathEdit_->text().trimmed())) {
+        QMessageBox::warning(this, "Whisper 모델 필요", "실시간 음성인식을 시작하려면 먼저 Whisper 모델을 다운로드하거나 모델 파일을 지정하세요.");
+        return;
+    }
+    if ((transcriptionThread_ && transcriptionThread_->isRunning()) || (streamingTimer_ && streamingTimer_->isActive())) {
+        statusBar()->showMessage("이전 녹음의 실시간 인식·번역이 끝날 때까지 기다려 주세요.", 5000);
+        return;
+    }
     const QByteArray selectedId = audioDevice_->currentData().toByteArray();
     QAudioDevice device;
     bool found = false;
@@ -636,10 +699,16 @@ void MainWindow::startMicrophone()
 
     capturedBytes_ = 0;
     capturedMonoSamples_.clear();
+    capturedPcSamples_.clear();
+    micStreamOffset_ = 0;
+    pcStreamOffset_ = 0;
+    streamingCaptureActive_ = true;
+    sourceText_->clear();
+    translatedText_->clear();
     pendingAudioBytes_.clear();
     captureFormat_ = format;
     transcribeButton_->setEnabled(false);
-    sttStatus_->setText("녹음 중지 후 문자 변환을 실행할 수 있습니다.");
+    sttStatus_->setText("실시간 처리 중 · 음성인식과 번역이 수집과 동시에 진행됩니다.");
     audioElapsed_.start();
     audioLevel_->setValue(0);
     micStatus_->setText("●  마이크 입력 중");
@@ -648,6 +717,7 @@ void MainWindow::startMicrophone()
     micStatus_->style()->polish(micStatus_);
     micStartButton_->setEnabled(false);
     audioDevice_->setEnabled(false);
+    if (pcLoopbackEnabled_) pcLoopbackEnabled_->setEnabled(false);
     micStopButton_->setEnabled(true);
     connect(audioInputDevice_, &QIODevice::readyRead, this, [this] {
         if (!audioInputDevice_) return;
@@ -656,6 +726,33 @@ void MainWindow::startMicrophone()
         updateAudioLevel(audioChunk);
         appendCapturedAudio(audioChunk);
     });
+    if (pcLoopbackEnabled_ && pcLoopbackEnabled_->isChecked()) {
+        pcLoopback_ = std::make_unique<WasapiLoopbackCapture>();
+        const bool loopbackStarted = pcLoopback_->start(
+            [this](std::vector<float> chunk) {
+                QMetaObject::invokeMethod(this, [this, chunk = std::move(chunk)]() mutable {
+                    capturedPcSamples_.insert(capturedPcSamples_.end(), chunk.begin(), chunk.end());
+                }, Qt::QueuedConnection);
+            },
+            [this](const std::string& error) {
+                const QString message = QString::fromStdString(error);
+                QMetaObject::invokeMethod(this, [this, message] {
+                    if (pcAudioStatus_) pcAudioStatus_->setText("●  PC 오디오 오류");
+                    statusBar()->showMessage("PC 시스템 오디오 캡처 오류: " + message, 9000);
+                }, Qt::QueuedConnection);
+            });
+        if (loopbackStarted) {
+            pcAudioStatus_->setText("●  PC 출력 수집 중");
+            pcAudioStatus_->setObjectName("pill");
+            pcAudioStatus_->style()->unpolish(pcAudioStatus_); pcAudioStatus_->style()->polish(pcAudioStatus_);
+        } else {
+            pcLoopback_.reset();
+            pcAudioStatus_->setText("●  PC 오디오 시작 실패");
+            statusBar()->showMessage("마이크는 녹음 중이지만 PC 출력 캡처를 시작하지 못했습니다.", 8000);
+        }
+    } else {
+        pcAudioStatus_->setText("●  PC 오디오 사용 안 함");
+    }
     connect(audioSource_, &QAudioSource::stateChanged, this, [this](QtAudio::State state) {
         if (!audioSource_) return;
         if (state == QtAudio::StoppedState && audioSource_->error() != QtAudio::NoError) {
@@ -664,12 +761,14 @@ void MainWindow::startMicrophone()
         }
     });
     audioTimer_->start();
-    statusBar()->showMessage("마이크 입력을 시작했습니다. 녹음 데이터는 메모리에만 임시 보관되며, 문자 변환 후 폐기됩니다.", 7000);
+    streamingTimer_->start();
+    statusBar()->showMessage("실시간 수집·음성인식·문자 번역을 시작했습니다. 약 4초 단위로 결과가 추가됩니다.", 7000);
 }
 
 void MainWindow::stopMicrophone()
 {
     audioTimer_->stop();
+    if (pcLoopback_) { pcLoopback_->stop(); pcLoopback_.reset(); }
     if (audioSource_) {
         audioSource_->stop();
         delete audioSource_;
@@ -681,18 +780,26 @@ void MainWindow::stopMicrophone()
     }
     audioInputDevice_ = nullptr;
     audioLevel_->setValue(0);
+    if (pcAudioStatus_) { pcAudioStatus_->setText("●  PC 오디오 대기"); pcAudioStatus_->setObjectName("mutedPill"); pcAudioStatus_->style()->unpolish(pcAudioStatus_); pcAudioStatus_->style()->polish(pcAudioStatus_); }
     micStatus_->setText("●  마이크 대기");
     micStatus_->setObjectName("mutedPill");
     micStatus_->style()->unpolish(micStatus_);
     micStatus_->style()->polish(micStatus_);
     audioDevice_->setEnabled(!QMediaDevices::audioInputs().isEmpty());
+    if (pcLoopbackEnabled_) pcLoopbackEnabled_->setEnabled(true);
     micStartButton_->setEnabled(audioDevice_->isEnabled());
     micStopButton_->setEnabled(false);
     if (micDuration_)
         micDuration_->setText(QString("캡처 종료 · 총 %1 KB 수신").arg(capturedBytes_ / 1024));
-    transcribeButton_->setEnabled(!capturedMonoSamples_.empty());
-    if (!capturedMonoSamples_.empty())
-        sttStatus_->setText(QString("녹음 준비 완료 · %1초 · 문자 변환 가능").arg(static_cast<double>(capturedMonoSamples_.size()) / qMax(1, captureFormat_.sampleRate()), 0, 'f', 1));
+    streamingCaptureActive_ = false;
+    // Keep the 500 ms streaming timer alive so queued WASAPI audio callbacks
+    // can append their final samples before the final-tail flush runs.
+    transcribeButton_->setEnabled(false);
+    if (!capturedMonoSamples_.empty() || !capturedPcSamples_.empty()) {
+        const double micSeconds = static_cast<double>(capturedMonoSamples_.size()) / qMax(1, captureFormat_.sampleRate());
+        const double pcSeconds = static_cast<double>(capturedPcSamples_.size()) / 16000.0;
+        sttStatus_->setText(QString("수집 종료 · 마지막 구간 처리 중 · 마이크 %1초 / PC 출력 %2초").arg(micSeconds, 0, 'f', 1).arg(pcSeconds, 0, 'f', 1));
+    }
 }
 
 void MainWindow::appendCapturedAudio(const QByteArray &data)
@@ -746,6 +853,126 @@ void MainWindow::appendCapturedAudio(const QByteArray &data)
     }
 }
 
+void MainWindow::processStreamingChunks()
+{
+    if (!streamingTimer_ || (transcriptionThread_ && transcriptionThread_->isRunning()))
+        return;
+
+    // Four-second non-overlapping chunks provide bounded latency and avoid retranslating
+    // overlapping words. The final tail is flushed after capture stops (minimum 1 second).
+    constexpr size_t chunkSeconds = 4;
+    const int micRate = captureFormat_.sampleRate() > 0 ? captureFormat_.sampleRate() : 16000;
+    const size_t micChunk = static_cast<size_t>(micRate) * chunkSeconds;
+    const size_t pcChunk = 16000u * chunkSeconds;
+    const bool flushTail = !streamingCaptureActive_;
+    const QString modelPath = modelPathEdit_->text().trimmed();
+    if (!QFileInfo::exists(modelPath)) {
+        streamingTimer_->stop();
+        sttStatus_->setText("Whisper 모델 파일을 찾을 수 없습니다. 모델을 먼저 다운로드하세요.");
+        return;
+    }
+
+    auto takeChunk = [flushTail](const std::vector<float>& source, size_t& offset, size_t standardSize,
+                                 size_t minimumTailSamples, std::vector<float>& out) {
+        if (offset >= source.size()) return false;
+        const size_t available = source.size() - offset;
+        if (available < standardSize && (!flushTail || available < minimumTailSamples)) return false;
+        const size_t count = std::min(available, standardSize);
+        out.assign(source.begin() + static_cast<std::ptrdiff_t>(offset),
+                   source.begin() + static_cast<std::ptrdiff_t>(offset + count));
+        offset += count;
+        return true;
+    };
+
+    std::vector<float> micChunkData, pcChunkData;
+    const bool hasMic = takeChunk(capturedMonoSamples_, micStreamOffset_, micChunk,
+                                  static_cast<size_t>(micRate), micChunkData);
+    const bool hasPc = takeChunk(capturedPcSamples_, pcStreamOffset_, pcChunk, 16000u, pcChunkData);
+
+    if (!hasMic && !hasPc) {
+        if (flushTail && (!transcriptionThread_ || !transcriptionThread_->isRunning())) {
+            streamingTimer_->stop();
+            sttStatus_->setText("실시간 인식·번역 완료 · 두 오디오 입력의 처리 결과가 화면에 표시되었습니다.");
+            transcribeButton_->setEnabled(false);
+        }
+        return;
+    }
+
+    const QMap<QString, QString> languageCodes{{"한국어", "ko"}, {"English", "en"}, {"日本語", "ja"}, {"中文", "zh"}, {"Deutsch", "de"}, {"Français", "fr"}, {"Español", "es"}, {"Nederlands", "nl"}};
+    const QString inputLabel = inputLanguage_->currentText();
+    const QString outputLabel = outputLanguage_->currentText();
+    const QString micLanguage = inputLabel == "자동 감지" ? "auto" : languageCodes.value(inputLabel, "auto");
+    const QString pcLanguage = languageCodes.value(outputLabel, "auto");
+    const QString micTarget = languageCodes.value(outputLabel, "en");
+    const QString pcTarget = inputLabel == "자동 감지" ? QString() : languageCodes.value(inputLabel);
+    const int micRateSnapshot = micRate;
+
+    sttStatus_->setText("실시간 처리 중 · 새 음성 구간을 인식하고 번역하고 있습니다...");
+    transcriptionThread_ = QThread::create([this, micChunkData = std::move(micChunkData), pcChunkData = std::move(pcChunkData),
+        hasMic, hasPc, modelPath, micLanguage, pcLanguage, micTarget, pcTarget, micRateSnapshot]() {
+        struct Item { QString label; QString source; QString translated; QString error; };
+        auto translateText = [](const TranscriptionResult& result, const QString& target) -> QPair<QString, QString> {
+            if (!result.success) return {QString(), result.error};
+            if (target.isEmpty()) return {QString(), QStringLiteral("역방향 번역을 위해 입력 언어를 지정하세요.")};
+            if (result.detectedLanguage.isEmpty()) return {QString(), QStringLiteral("원문 언어를 판별하지 못했습니다.")};
+            if (result.detectedLanguage == target) return {result.text, QString()};
+            if (result.text.size() > 4500) return {QString(), QStringLiteral("무료 번역 요청 글자 수 제한을 초과했습니다.")};
+            QNetworkAccessManager manager;
+            QUrl url(QStringLiteral("https://api.mymemory.translated.net/get"));
+            QUrlQuery query; query.addQueryItem("q", result.text);
+            query.addQueryItem("langpair", result.detectedLanguage + "|" + target); url.setQuery(query);
+            QNetworkRequest request(url); request.setHeader(QNetworkRequest::UserAgentHeader, "DragonMale-Translate/0.8.0");
+            QNetworkReply* reply = manager.get(request); QEventLoop loop; QTimer timeout; timeout.setSingleShot(true);
+            QObject::connect(reply, &QNetworkReply::finished, &loop, &QEventLoop::quit);
+            QObject::connect(&timeout, &QTimer::timeout, &loop, &QEventLoop::quit);
+            timeout.start(12000); loop.exec();
+            QString translated, error;
+            if (!timeout.isActive()) { reply->abort(); error = QStringLiteral("번역 서버 시간 초과"); }
+            else {
+                const int http = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+                const auto root = QJsonDocument::fromJson(reply->readAll()).object();
+                const int status = root.value("responseStatus").toInt();
+                if (http == 429 || status == 429) error = QStringLiteral("무료 번역 한도 도달(유료 전환 없음)");
+                else if (reply->error() != QNetworkReply::NoError) error = reply->errorString();
+                else translated = root.value("responseData").toObject().value("translatedText").toString();
+                if (translated.isEmpty() && error.isEmpty()) error = QStringLiteral("번역 결과 없음");
+            }
+            reply->deleteLater(); return {translated, error};
+        };
+        QList<Item> items;
+        auto process = [&](const QString& label, const std::vector<float>& audio, int rate, const QString& lang, const QString& target) {
+            if (audio.empty()) return;
+            const auto result = WhisperTranscriber::transcribe(modelPath, audio, rate, lang);
+            Item item; item.label = label; item.source = result.text;
+            if (!result.success) item.error = result.error;
+            else { const auto translated = translateText(result, target); item.translated = translated.first; item.error = translated.second; }
+            items.push_back(item);
+        };
+        if (hasMic) process(QStringLiteral("[내 마이크]"), micChunkData, micRateSnapshot, micLanguage, micTarget);
+        if (hasPc) process(QStringLiteral("[상대방 · PC 출력]"), pcChunkData, 16000, pcLanguage, pcTarget);
+        QMetaObject::invokeMethod(this, [this, items] {
+            for (const auto& item : items) {
+                if (!item.source.isEmpty()) {
+                    sourceText_->append(item.label + "\n" + item.source);
+                    if (!item.translated.isEmpty()) {
+                        translatedText_->append(item.label + "\n" + item.translated);
+                        appendHistoryEntry(item.label + " " + item.source, item.translated);
+                    } else {
+                        translatedText_->append(item.label + " 번역 대기/실패: " + item.error);
+                    }
+                } else if (!item.error.isEmpty()) {
+                    sourceText_->append(item.label + " 인식 오류: " + item.error);
+                }
+            }
+            sttStatus_->setText(streamingCaptureActive_
+                ? QStringLiteral("실시간 처리 중 · 수집은 계속되고 다음 음성 구간을 기다립니다.")
+                : QStringLiteral("녹음은 끝났으며 남은 음성 구간을 처리하고 있습니다."));
+            if (transcriptionThread_) { transcriptionThread_->wait(); delete transcriptionThread_; transcriptionThread_ = nullptr; }
+        }, Qt::QueuedConnection);
+    });
+    transcriptionThread_->start();
+}
+
 void MainWindow::transcribeCapturedAudio()
 {
     if (transcriptionThread_ && transcriptionThread_->isRunning()) {
@@ -758,46 +985,124 @@ void MainWindow::transcribeCapturedAudio()
             "Whisper 모델 파일을 찾을 수 없습니다. scripts\\download_stt_model.ps1을 실행해 모델을 내려받거나 '모델 찾기'로 파일을 지정하세요.");
         return;
     }
-    if (capturedMonoSamples_.empty()) {
-        QMessageBox::information(this, "녹음 데이터 없음", "먼저 마이크를 시작하고 1초 이상 말한 다음 중지하세요.");
+    if (capturedMonoSamples_.empty() && capturedPcSamples_.empty()) {
+        QMessageBox::information(this, "녹음 데이터 없음", "마이크 또는 PC 출력 음성을 1초 이상 수집한 다음 중지하세요.");
         return;
     }
 
-    QString language = "auto";
-    const QString selectedLanguage = inputLanguage_->currentText();
-    if (selectedLanguage == "한국어") language = "ko";
-    else if (selectedLanguage == "English") language = "en";
-    else if (selectedLanguage == "日本語") language = "ja";
-    else if (selectedLanguage == "中文") language = "zh";
-    else if (selectedLanguage == "Deutsch") language = "de";
-    else if (selectedLanguage == "Français") language = "fr";
-    else if (selectedLanguage == "Español") language = "es";
-    else if (selectedLanguage == "Nederlands") language = "nl";
+    const QMap<QString, QString> languageCodes{{"한국어", "ko"}, {"English", "en"}, {"日本語", "ja"}, {"中文", "zh"}, {"Deutsch", "de"}, {"Français", "fr"}, {"Español", "es"}, {"Nederlands", "nl"}};
+    const QString selectedInputLanguage = inputLanguage_->currentText();
+    const QString selectedOutputLanguage = outputLanguage_->currentText();
+    const QString micLanguage = selectedInputLanguage == "자동 감지" ? "auto" : languageCodes.value(selectedInputLanguage, "auto");
+    const QString pcLanguage = languageCodes.value(selectedOutputLanguage, "auto");
+    const QString micTargetLanguage = languageCodes.value(selectedOutputLanguage, "ko");
+    const QString pcTargetLanguage = languageCodes.value(selectedInputLanguage, QString());
 
     saveSettings();
-    const std::vector<float> audioCopy = capturedMonoSamples_;
-    const int sampleRate = captureFormat_.sampleRate();
+    const std::vector<float> micAudio = capturedMonoSamples_;
+    const std::vector<float> pcAudio = capturedPcSamples_;
+    const int micSampleRate = captureFormat_.sampleRate() > 0 ? captureFormat_.sampleRate() : 16000;
     transcribeButton_->setEnabled(false);
-    sttStatus_->setText("Whisper가 음성을 문자로 변환하고 있습니다...");
-    statusBar()->showMessage("로컬 음성인식 중입니다. 녹음 길이에 따라 시간이 걸릴 수 있습니다.");
+    sttStatus_->setText("마이크와 PC 오디오를 각각 Whisper로 인식하고 있습니다...");
+    statusBar()->showMessage("두 오디오 입력을 PC 내부에서 각각 음성인식합니다.");
 
-    transcriptionThread_ = QThread::create([this, audioCopy, sampleRate, modelPath, language] {
-        const TranscriptionResult result = WhisperTranscriber::transcribe(modelPath, audioCopy, sampleRate, language);
-        QMetaObject::invokeMethod(this, [this, result] {
-            if (result.success) {
-                sourceText_->setPlainText(result.text);
-                pageStack_->setCurrentIndex(0);
-                if (dashboardNav_) dashboardNav_->setChecked(true);
-                translatedText_->setPlainText("번역 엔진 미연결\n\n위 원문을 다른 언어로 번역하는 기능은 다음 개발 단계에서 연결합니다.");
-                appendHistoryEntry(result.text, "번역 엔진 미연결");
-                sttStatus_->setText("음성인식 완료 · PC 내부에서 처리됨");
-                statusBar()->showMessage("음성을 문자로 변환했습니다. 실제 번역은 아직 연결되지 않았습니다.", 6000);
+    transcriptionThread_ = QThread::create([this, micAudio, pcAudio, micSampleRate, modelPath,
+        micLanguage, pcLanguage, micTargetLanguage, pcTargetLanguage, selectedInputLanguage, selectedOutputLanguage] {
+        struct StreamOutput { QString label; TranscriptionResult result; QString translated; QString error; };
+        auto translate = [](const TranscriptionResult& result, const QString& targetCode) -> QPair<QString, QString> {
+            if (!result.success) return qMakePair(QString(), result.error);
+            if (result.detectedLanguage.isEmpty() || result.detectedLanguage == "auto")
+                return qMakePair(QString(), QStringLiteral("원문 언어를 판별하지 못했습니다."));
+            if (targetCode.isEmpty())
+                return qMakePair(QString(), QStringLiteral("반대 방향 번역을 위해 '입력 언어'에서 내 언어를 자동 감지가 아닌 실제 언어로 선택하세요."));
+            if (result.text.size() > 4500)
+                return qMakePair(QString(), QStringLiteral("무료 번역 요청은 한 번에 4,500자까지 지원합니다."));
+            if (result.detectedLanguage == targetCode) return qMakePair(result.text, QString());
+
+            QNetworkAccessManager manager;
+            QUrl url(QStringLiteral("https://api.mymemory.translated.net/get"));
+            QUrlQuery query;
+            query.addQueryItem("q", result.text);
+            query.addQueryItem("langpair", result.detectedLanguage + "|" + targetCode);
+            url.setQuery(query);
+            QNetworkRequest request(url);
+            request.setHeader(QNetworkRequest::UserAgentHeader, "DragonMale-Translate/0.8.0");
+            QNetworkReply* reply = manager.get(request);
+            QEventLoop loop;
+            QTimer timeout; timeout.setSingleShot(true);
+            QObject::connect(reply, &QNetworkReply::finished, &loop, &QEventLoop::quit);
+            QObject::connect(&timeout, &QTimer::timeout, &loop, &QEventLoop::quit);
+            timeout.start(20000);
+            loop.exec();
+            QString translated;
+            QString error;
+            if (!timeout.isActive()) {
+                reply->abort();
+                error = QStringLiteral("번역 서버 응답 시간이 초과되었습니다.");
             } else {
-                sttStatus_->setText("음성인식 실패");
-                QMessageBox::warning(this, "음성인식 실패", result.error);
-                statusBar()->showMessage(result.error, 6000);
+                const int httpStatus = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+                const QByteArray body = reply->readAll();
+                const QJsonObject root = QJsonDocument::fromJson(body).object();
+                const int serviceStatus = root.value("responseStatus").toInt();
+                if (httpStatus == 429 || serviceStatus == 429)
+                    error = QStringLiteral("무료 온라인 번역 서비스의 요청 한도(HTTP 429)에 도달했습니다. 유료 서비스로 전환하지 않았습니다.");
+                else if (reply->error() != QNetworkReply::NoError)
+                    error = QStringLiteral("번역 서버 연결 실패: %1").arg(reply->errorString());
+                else {
+                    translated = root.value("responseData").toObject().value("translatedText").toString();
+                    if (translated.isEmpty() || serviceStatus >= 400)
+                        error = QStringLiteral("번역 서비스가 결과를 반환하지 않았습니다.");
+                }
             }
-            transcribeButton_->setEnabled(!audioSource_ && !capturedMonoSamples_.empty());
+            reply->deleteLater();
+            return qMakePair(translated, error);
+        };
+
+        StreamOutput mic; mic.label = QStringLiteral("[내 마이크]");
+        StreamOutput pc; pc.label = QStringLiteral("[상대방 · PC 출력]");
+        if (!micAudio.empty()) {
+            mic.result = WhisperTranscriber::transcribe(modelPath, micAudio, micSampleRate, micLanguage);
+            if (mic.result.success) { auto pair = translate(mic.result, micTargetLanguage); mic.translated = pair.first; mic.error = pair.second; }
+            else mic.error = mic.result.error;
+        }
+        if (!pcAudio.empty()) {
+            pc.result = WhisperTranscriber::transcribe(modelPath, pcAudio, 16000, pcLanguage);
+            if (pc.result.success) { auto pair = translate(pc.result, pcTargetLanguage); pc.translated = pair.first; pc.error = pair.second; }
+            else pc.error = pc.result.error;
+        }
+
+        QMetaObject::invokeMethod(this, [this, mic, pc, selectedInputLanguage, selectedOutputLanguage] {
+            QStringList sourceParts;
+            QStringList translatedParts;
+            auto appendStream = [&](const StreamOutput& stream) {
+                if (!stream.result.success) {
+                    sourceParts << (stream.label + " 인식 실패: " + stream.error);
+                    translatedParts << (stream.label + " 처리 실패: " + stream.error);
+                    return;
+                }
+                sourceParts << (stream.label + "\n" + stream.result.text);
+                if (!stream.translated.isEmpty()) {
+                    translatedParts << (stream.label + "\n" + stream.translated);
+                    appendHistoryEntry(stream.label + " " + stream.result.text, stream.translated);
+                } else {
+                    translatedParts << (stream.label + " 번역 실패: " + stream.error + "\n원문: " + stream.result.text);
+                    appendHistoryEntry(stream.label + " " + stream.result.text, "번역 실패: " + stream.error);
+                }
+            };
+            if (!mic.result.text.isEmpty() || !mic.error.isEmpty()) appendStream(mic);
+            if (!pc.result.text.isEmpty() || !pc.error.isEmpty()) appendStream(pc);
+            sourceText_->setPlainText(sourceParts.join("\n\n────────────────────\n\n"));
+            translatedText_->setPlainText(translatedParts.join("\n\n────────────────────\n\n"));
+            pageStack_->setCurrentIndex(0);
+            if (dashboardNav_) dashboardNav_->setChecked(true);
+            const bool anySuccess = mic.result.success || pc.result.success;
+            const QString reverseTargetLabel = selectedInputLanguage == "자동 감지"
+                ? QStringLiteral("내 언어 지정 필요") : selectedInputLanguage;
+            sttStatus_->setText(anySuccess
+                ? QStringLiteral("두 오디오 채널 처리 완료 · 마이크 → %1 / PC 출력 → %2").arg(selectedOutputLanguage, reverseTargetLabel)
+                : QStringLiteral("음성인식 실패"));
+            statusBar()->showMessage(anySuccess ? "마이크와 PC 출력 음성의 개별 인식·번역 작업이 끝났습니다." : "음성인식에 실패했습니다.", 7000);
+            transcribeButton_->setEnabled(!audioSource_ && (!capturedMonoSamples_.empty() || !capturedPcSamples_.empty()));
             if (transcriptionThread_) {
                 transcriptionThread_->wait();
                 delete transcriptionThread_;
@@ -887,6 +1192,7 @@ void MainWindow::loadSettings()
     speakerAdaptation_->setChecked(s.speakerAdaptation);
     autoSpeed_->setChecked(s.autoSpeed);
     autoSend_->setChecked(s.autoSend);
+    pcLoopbackEnabled_->setChecked(s.capturePcAudio);
     inputLanguage_->setCurrentText(s.inputLanguage);
     outputLanguage_->setCurrentText(s.outputLanguage);
     if (!s.sttModelPath.isEmpty()) {
@@ -905,6 +1211,7 @@ void MainWindow::saveSettings()
     s.speakerAdaptation = speakerAdaptation_->isChecked();
     s.autoSpeed = autoSpeed_->isChecked();
     s.autoSend = autoSend_->isChecked();
+    s.capturePcAudio = pcLoopbackEnabled_->isChecked();
     s.inputLanguage = inputLanguage_->currentText();
     s.outputLanguage = outputLanguage_->currentText();
     s.sttModelPath = modelPathEdit_->text().trimmed();

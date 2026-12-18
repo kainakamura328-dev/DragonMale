@@ -12,6 +12,7 @@ AppSettings SettingsStore::load()
     v.speakerAdaptation = s.value("voice/speakerAdaptation", v.speakerAdaptation).toBool();
     v.autoSpeed = s.value("voice/autoSpeed", v.autoSpeed).toBool();
     v.autoSend = s.value("privacy/autoSend", v.autoSend).toBool();
+    v.capturePcAudio = s.value("audio/capturePcAudio", v.capturePcAudio).toBool();
     v.inputLanguage = s.value("language/input", v.inputLanguage).toString();
     v.outputLanguage = s.value("language/output", v.outputLanguage).toString();
     v.sttModelPath = s.value("stt/modelPath", v.sttModelPath).toString();
@@ -28,6 +29,7 @@ void SettingsStore::save(const AppSettings &v)
     s.setValue("voice/speakerAdaptation", v.speakerAdaptation);
     s.setValue("voice/autoSpeed", v.autoSpeed);
     s.setValue("privacy/autoSend", v.autoSend);
+    s.setValue("audio/capturePcAudio", v.capturePcAudio);
     s.setValue("language/input", v.inputLanguage);
     s.setValue("language/output", v.outputLanguage);
     s.setValue("stt/modelPath", v.sttModelPath);

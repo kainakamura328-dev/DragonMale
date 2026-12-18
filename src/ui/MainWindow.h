@@ -5,6 +5,8 @@
 #include <QAudioFormat>
 #include <QVector>
 #include <vector>
+#include <memory>
+#include "audio/WasapiLoopbackCapture.h"
 
 class QLabel;
 class QComboBox;
@@ -41,6 +43,7 @@ private:
     void updateAudioLevel(const QByteArray &data);
     void appendCapturedAudio(const QByteArray &data);
     void transcribeCapturedAudio();
+    void processStreamingChunks();
     void appendHistoryEntry(const QString &source, const QString &translation);
 
     AppController *controller_{};
@@ -50,11 +53,19 @@ private:
     QLabel *micDuration_{};
     QComboBox *audioDevice_{};
     QProgressBar *audioLevel_{};
+    QCheckBox *pcLoopbackEnabled_{};
+    QLabel *pcAudioStatus_{};
+    std::unique_ptr<WasapiLoopbackCapture> pcLoopback_;
+    std::vector<float> capturedPcSamples_;
     QPushButton *micStartButton_{};
     QPushButton *micStopButton_{};
     QAudioSource *audioSource_{};
     QIODevice *audioInputDevice_{};
     QTimer *audioTimer_{};
+    QTimer *streamingTimer_{};
+    size_t micStreamOffset_{};
+    size_t pcStreamOffset_{};
+    bool streamingCaptureActive_ = false;
     QMediaDevices *mediaDevices_{};
     QAudioFormat::SampleFormat audioSampleFormat_{QAudioFormat::Int16};
     QAudioFormat captureFormat_;
