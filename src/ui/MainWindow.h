@@ -7,7 +7,7 @@
 #include <vector>
 #include <memory>
 #include "audio/WasapiLoopbackCapture.h"
-#include "adapters/sherpa/SherpaOnnxStreamingStt.h"
+#include "adapters/whispercpp/WhisperCppStt.h"
 #include "core/SemanticChunker.h"
 #include <QQueue>
 
@@ -61,11 +61,11 @@ private:
     QCheckBox *pcLoopbackEnabled_{};
     QLabel *pcAudioStatus_{};
     std::unique_ptr<WasapiLoopbackCapture> pcLoopback_;
-    SherpaOnnxStreamingStt *sherpaMic_ = nullptr;
-    SherpaOnnxStreamingStt *sherpaPc_ = nullptr;
-    QThread *sherpaMicThread_ = nullptr;
-    QThread *sherpaPcThread_ = nullptr;
-    bool sherpaReady_ = false;
+    WhisperCppStt *whisperMic_ = nullptr;
+    WhisperCppStt *whisperPc_ = nullptr;
+    QThread *whisperMicThread_ = nullptr;
+    QThread *whisperPcThread_ = nullptr;
+    bool whisperReady_ = false;
     QString lastMicPartial_;
     QString lastPcPartial_;
     QString micPartialText_;
@@ -93,6 +93,7 @@ private:
     QThread *transcriptionThread_{};
     QElapsedTimer audioElapsed_;
     qint64 capturedBytes_{};
+    quint64 sessionGeneration_ = 0;
     QComboBox *inputLanguage_{};
     QComboBox *outputLanguage_{};
     QComboBox *quality_{};

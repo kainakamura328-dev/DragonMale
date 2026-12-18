@@ -1,5 +1,3 @@
-# NVIDIA CUDA Edition build
+# NVIDIA edition
 
-The NVIDIA edition requests Sherpa-ONNX provider `cuda` and retries CPU if CUDA initialization fails. A CPU-only prebuilt Sherpa package cannot execute CUDA. Build Sherpa-ONNX for Windows x64 with CUDA support following the upstream official guide: https://k2-fsa.github.io/sherpa/onnx/install/windows.html (GPU CUDA 12.x section). Use the same Sherpa version/ABI as the C API header and link library. Install a compatible NVIDIA driver, CUDA toolkit and cuDNN runtime.
-
-The RTX 5050 8GB is the target profile. CUDA execution, VRAM use and speed have not yet been measured on the target PC.
+This source package is currently the CPU edition. The local Whisper backend is built around the official whisper.cpp CPU executable. An NVIDIA edition requires a separately packaged CUDA-enabled whisper.cpp runtime and a tested device selection path; it is not included or claimed by this build.

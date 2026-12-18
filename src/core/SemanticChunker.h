@@ -4,7 +4,7 @@
 #include <QStringList>
 
 // Commits only stable, linguistically plausible clauses. A full utterance is
-// flushed at Sherpa's endpoint. This prevents sending every changing partial
+// flushed at Whisper's utterance boundary. This prevents sending every changing partial
 // hypothesis to the online translator.
 class SemanticChunker {
 public:

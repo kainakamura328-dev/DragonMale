@@ -1,10 +1,7 @@
-# Semantic-chunk live translation
+# Semantic translation
 
-1. Microphone and PC loopback are independent audio tracks.
-2. Each track feeds a separate Sherpa-ONNX online recognizer locally.
-3. Partial recognition is displayed immediately but is not sent to translation on every update.
-4. `SemanticChunker` commits a chunk at punctuation, after a stable pause when the ending appears complete, or at Sherpa endpoint.
-5. The committed text is sent once to Cloudflare Workers AI M2M100 with the corresponding source/target language pair.
-6. Translation responses are appended under the matching track. Failed requests are reported; there is no automatic paid fallback.
-
-The stability gate is intentionally conservative. Punctuation and endpoint flushes are reliable boundaries; pause-based mid-utterance commits are heuristic and must be tuned with actual speech samples. The translator receives only committed semantic chunks, never every partial hypothesis.
+1. Microphone and PC loopback audio are captured independently.
+2. Each track feeds its own local whisper.cpp CPU recognizer.
+3. The recognizer produces rolling-window text; the UI shows it as provisional text.
+4. `SemanticChunker` commits a clause at punctuation, after a stable pause when the ending appears complete, or at the recognizer's silence endpoint.
+5. Only committed text is sent to Cloudflare Workers AI M2M100. No audio is uploaded for recognition.

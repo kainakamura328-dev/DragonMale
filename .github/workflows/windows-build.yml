@@ -21,9 +21,9 @@ jobs:
           arch: win64_msvc2022_64
           cache: true
           modules: qtmultimedia
-      - name: Build application EXE only (no Sherpa SDK or model downloads)
+      - name: Build application EXE only (no Whisper runtime or model downloads)
         run: |
-          cmake -S . -B build -G "Visual Studio 17 2022" -A x64 -DDMT_STT_PROVIDER=CPU
+          cmake -S . -B build -G "Visual Studio 17 2022" -A x64
           cmake --build build --config Release --parallel 2
       - name: Package portable app and PC-side installer
         shell: pwsh

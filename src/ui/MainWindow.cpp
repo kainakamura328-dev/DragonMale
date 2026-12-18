@@ -165,11 +165,13 @@ MainWindow::MainWindow(QWidget *parent)
 MainWindow::~MainWindow()
 {
     stopMicrophone();
-    for (QThread *thread : {sherpaMicThread_, sherpaPcThread_}) {
+    if (whisperMic_) whisperMic_->cancel();
+    if (whisperPc_) whisperPc_->cancel();
+    for (QThread *thread : {whisperMicThread_, whisperPcThread_}) {
         if (thread) { thread->quit(); thread->wait(); delete thread; }
     }
-    sherpaMicThread_ = nullptr; sherpaPcThread_ = nullptr;
-    sherpaMic_ = nullptr; sherpaPc_ = nullptr; sherpaReady_ = false;
+    whisperMicThread_ = nullptr; whisperPcThread_ = nullptr;
+    whisperMic_ = nullptr; whisperPc_ = nullptr; whisperReady_ = false;
     if (transcriptionThread_) {
         transcriptionThread_->wait();
         delete transcriptionThread_;
@@ -263,7 +265,7 @@ void MainWindow::buildUi()
     sideInfoLayout->setContentsMargins(13, 13, 13, 13);
     auto *sideInfoTitle = new QLabel("현재 실행 모드"); sideInfoTitle->setObjectName("sectionTitle");
     auto *sideInfoValue = new QLabel("온라인 STT + 문자 번역"); sideInfoValue->setObjectName("pill");
-    auto *sideInfoText = makeCaption("마이크와 PC 음성을 Sherpa-ONNX로 각각 로컬 인식하고, 의미가 충분히 완성된 구간만 Cloudflare AI 번역으로 전송합니다.");
+    auto *sideInfoText = makeCaption("마이크와 PC 음성을 Whisper로 각각 로컬 인식하고, 의미가 충분히 완성된 구간만 Cloudflare AI 번역으로 전송합니다.");
     sideInfoText->setWordWrap(true);
     sideInfoLayout->addWidget(sideInfoTitle); sideInfoLayout->addWidget(sideInfoValue); sideInfoLayout->addWidget(sideInfoText);
     sideLayout->addWidget(sideInfo);
@@ -381,7 +383,7 @@ void MainWindow::buildUi()
     tokenRow->addWidget(cloudflareApiTokenEdit_, 1);
     tokenRow->addWidget(showToken);
     micLayout->addLayout(tokenRow);
-    auto *sttHint = makeCaption("음성은 PC 내부의 Sherpa-ONNX에서 문자로 변환됩니다. 번역할 의미 단위의 문자만 Cloudflare Workers AI로 전송됩니다. 이 앱은 유료 제공자로 자동 전환하지 않습니다. Cloudflare 계정은 Free 사용 한도와 결제수단 미등록 상태를 직접 확인하세요. API Token은 Windows 사용자 설정에 저장됩니다.");
+    auto *sttHint = makeCaption("음성은 PC 내부의 Whisper에서 문자로 변환됩니다. 번역할 의미 단위의 문자만 Cloudflare Workers AI로 전송됩니다. 이 앱은 유료 제공자로 자동 전환하지 않습니다. Cloudflare 계정은 Free 사용 한도와 결제수단 미등록 상태를 직접 확인하세요. API Token은 Windows 사용자 설정에 저장됩니다.");
     sttHint->setWordWrap(true);
     micLayout->addWidget(sttHint);
     mainLayout->addWidget(micCard);
@@ -417,7 +419,7 @@ void MainWindow::buildUi()
     sttStatus_ = makeCaption("대기 중 · 마이크와 PC 음성을 로컬에서 인식하고 의미가 완성된 구간만 온라인 AI로 번역합니다.");
     sttStatus_->setWordWrap(true);
     recordActionLayout->addWidget(sttStatus_);
-    auto *privacyHint = makeCaption("개인정보 안내: 음성 원본은 로컬 Sherpa-ONNX에서 처리합니다. 의미가 완성된 인식 텍스트만 Cloudflare Workers AI 번역 모델로 전송됩니다. PC 출력은 Windows 기본 재생 장치의 시스템 믹스이며 다른 앱 소리가 포함될 수 있습니다.");
+    auto *privacyHint = makeCaption("개인정보 안내: 음성 원본은 로컬 Whisper에서 처리합니다. 의미가 완성된 인식 텍스트만 Cloudflare Workers AI 번역 모델로 전송됩니다. PC 출력은 Windows 기본 재생 장치의 시스템 믹스이며 다른 앱 소리가 포함될 수 있습니다.");
     privacyHint->setWordWrap(true);
     recordActionLayout->addWidget(privacyHint);
     mainLayout->addWidget(recordActionCard);
@@ -602,7 +604,7 @@ void MainWindow::buildUi()
     auto [connectionsPage, connectionsLayout] = makePage("연결 관리", "각 엔진의 연결 상태와 통합 진행 상황을 확인합니다.");
     const QStringList providerNames = {"음성 인식(STT)", "번역 엔진", "음성 합성(TTS)", "Telegram"};
     const QStringList providerNotes = {
-        "Sherpa-ONNX 로컬 스트리밍 음성인식 엔진을 사용합니다. 입력/출력 언어별 온라인 모델을 내려받아야 합니다.",
+        "Whisper large-v3-turbo Q5_0 로컬 CPU 음성인식 엔진을 사용합니다. 다국어 모델은 첫 실행 때 이 PC에 내려받습니다.",
         "번역 공급자/API가 아직 설정되지 않았습니다.",
         "음성 합성 및 화자 특성 변환 엔진이 아직 연결되지 않았습니다.",
         "Telegram 사용자 계정 연동(TDLib)은 아직 구현되지 않았습니다."
@@ -621,7 +623,7 @@ void MainWindow::buildUi()
     }
     auto *connectionRefresh = new QPushButton("연결 상태 다시 확인");
     connect(connectionRefresh, &QPushButton::clicked, this, [this] {
-        QMessageBox::information(this, "연결 상태", "마이크와 PC 시스템 음성은 Sherpa-ONNX 로컬 STT로 인식합니다. 의미 단위 번역은 Cloudflare Workers AI를 사용합니다. TTS는 이번 단계에서 제외됩니다.");
+        QMessageBox::information(this, "연결 상태", "마이크와 PC 시스템 음성은 Whisper large-v3-turbo 로컬 CPU STT로 인식합니다. 의미 단위 번역은 Cloudflare Workers AI를 사용합니다. TTS는 이번 단계에서 제외됩니다.");
     });
     connectionsLayout->addWidget(connectionRefresh, 0, Qt::AlignLeft);
     connectionsLayout->addStretch();
@@ -662,7 +664,7 @@ void MainWindow::buildUi()
 
     rootLayout->addWidget(pageStack_, 1);
     setCentralWidget(root);
-    statusBar()->showMessage("로컬 Sherpa-ONNX 음성인식 + Cloudflare AI 의미 단위 번역 준비 · 음성생성 제외");
+    statusBar()->showMessage("로컬 Whisper CPU 음성인식 + Cloudflare AI 의미 단위 번역 준비 · 음성생성 제외");
 
     connect(startButton_, &QPushButton::clicked, this, [this] {
         updateStatus("마이크 입력과 AI 엔진은 별도 상태입니다.");
@@ -723,23 +725,23 @@ void MainWindow::startMicrophone()
         return;
     }
     saveSettings();
-    if ((transcriptionThread_ && transcriptionThread_->isRunning()) || (streamingTimer_ && streamingTimer_->isActive())) {
-        statusBar()->showMessage("이전 녹음의 실시간 인식·번역이 끝날 때까지 기다려 주세요.", 5000);
+    if (transcriptionThread_ && transcriptionThread_->isRunning()) {
+        statusBar()->showMessage("이전 번역 요청이 마무리되는 중입니다. 잠시 후 다시 시작하세요.", 5000);
         return;
     }
+    if (streamingTimer_ && streamingTimer_->isActive()) streamingTimer_->stop();
     // First-run AI assets are downloaded by the EXE on this PC, never by CI.
     const QString localRoot = QDir(qEnvironmentVariable("LOCALAPPDATA")).filePath("DragonMaleTranslate");
-    const QDir runtimeDir(QDir(localRoot).filePath("runtime/sherpa"));
-    const bool runtimePresent = QFileInfo::exists(runtimeDir.filePath("sherpa-onnx-c-api.dll")) || QFileInfo::exists(runtimeDir.filePath("sherpa-onnx.dll"));
-    const QString koTokens = QDir(localRoot).filePath("models/sherpa-onnx/ko/tokens.txt");
-    const QString enTokens = QDir(localRoot).filePath("models/sherpa-onnx/en/tokens.txt");
-    if (!runtimePresent || !QFileInfo::exists(koTokens) || !QFileInfo::exists(enTokens)) {
+    const QDir runtimeDir(QDir(localRoot).filePath("runtime/whisper"));
+    const bool runtimePresent = QFileInfo::exists(runtimeDir.filePath("whisper-cli.exe")) || QFileInfo::exists(runtimeDir.filePath("whisper.exe"));
+    const QString whisperModel = QDir(localRoot).filePath("models/whisper/ggml-large-v3-turbo-q5_0.bin");
+    if (!runtimePresent || !QFileInfo::exists(whisperModel) || QFileInfo(whisperModel).size() != 574041195LL) {
         const QString installer = QDir(QCoreApplication::applicationDirPath()).filePath("setup/install_runtime_on_pc.ps1");
         if (!QFileInfo::exists(installer)) {
             QMessageBox::critical(this, QStringLiteral("AI 구성요소 설치 파일 없음"), QStringLiteral("setup/install_runtime_on_pc.ps1 파일을 찾지 못했습니다. 배포 폴더의 setup 폴더를 확인하세요."));
             return;
         }
-        QProgressDialog installDialog(QStringLiteral("이 PC에 Sherpa-ONNX와 한국어·영어 음성 모델을 다운로드하고 있습니다. 처음 한 번만 진행합니다."), QStringLiteral("취소"), 0, 0, this);
+        QProgressDialog installDialog(QStringLiteral("이 PC에 Whisper CPU 실행 파일과 다국어 음성 모델(약 547 MiB)을 다운로드합니다. 처음 한 번만 진행합니다."), QStringLiteral("취소"), 0, 0, this);
         installDialog.setWindowTitle(QStringLiteral("DragonMale Translate 초기 설치"));
         installDialog.setWindowModality(Qt::WindowModal); installDialog.setMinimumDuration(0); installDialog.show();
         QProcess installerProcess; installerProcess.setProgram(QStringLiteral("powershell.exe"));
@@ -795,64 +797,66 @@ void MainWindow::startMicrophone()
     }
 
     capturedBytes_ = 0;
-    sherpaReady_ = false;
+    whisperReady_ = false;
     lastMicPartial_.clear();
     lastPcPartial_.clear();
-    auto stopSherpaWorkers = [this] {
-        for (QThread *thread : {sherpaMicThread_, sherpaPcThread_}) {
+    auto stopWhisperWorkers = [this] {
+        if (whisperMic_) whisperMic_->cancel();
+        if (whisperPc_) whisperPc_->cancel();
+        for (QThread *thread : {whisperMicThread_, whisperPcThread_}) {
             if (thread) { thread->quit(); thread->wait(); delete thread; }
         }
-        sherpaMicThread_ = nullptr; sherpaPcThread_ = nullptr;
-        sherpaMic_ = nullptr; sherpaPc_ = nullptr; sherpaReady_ = false;
+        whisperMicThread_ = nullptr; whisperPcThread_ = nullptr;
+        whisperMic_ = nullptr; whisperPc_ = nullptr; whisperReady_ = false;
     };
-    stopSherpaWorkers();
-    sherpaMic_ = new SherpaOnnxStreamingStt();
-    sherpaPc_ = new SherpaOnnxStreamingStt();
-    sherpaMicThread_ = new QThread(this);
-    sherpaPcThread_ = new QThread(this);
-    sherpaMic_->moveToThread(sherpaMicThread_);
-    sherpaPc_->moveToThread(sherpaPcThread_);
-    connect(sherpaMicThread_, &QThread::finished, sherpaMic_, &QObject::deleteLater);
-    connect(sherpaPcThread_, &QThread::finished, sherpaPc_, &QObject::deleteLater);
-    sherpaMicThread_->start(); sherpaPcThread_->start();
-    const QMap<QString, QString> sherpaLanguageDirs{{"한국어", "ko"}, {"English", "en"}, {"日本語", "ja"}, {"中文", "zh"}, {"Deutsch", "de"}, {"Français", "fr"}, {"Español", "es"}, {"Nederlands", "nl"}};
-    const QString sherpaBaseDir = QDir(qEnvironmentVariable("LOCALAPPDATA")).filePath("DragonMaleTranslate/models/sherpa-onnx");
-    const QString sherpaMicDir = sherpaBaseDir + QLatin1Char('/') + sherpaLanguageDirs.value(inputLanguage_->currentText(), QStringLiteral("ko"));
-    const QString sherpaPcDir = sherpaBaseDir + QLatin1Char('/') + sherpaLanguageDirs.value(outputLanguage_->currentText(), QStringLiteral("en"));
-    QString sherpaError;
+    stopWhisperWorkers();
+    whisperMic_ = new WhisperCppStt();
+    whisperPc_ = new WhisperCppStt();
+    whisperMicThread_ = new QThread(this);
+    whisperPcThread_ = new QThread(this);
+    whisperMic_->moveToThread(whisperMicThread_);
+    whisperPc_->moveToThread(whisperPcThread_);
+    connect(whisperMicThread_, &QThread::finished, whisperMic_, &QObject::deleteLater);
+    connect(whisperPcThread_, &QThread::finished, whisperPc_, &QObject::deleteLater);
+    whisperMicThread_->start(); whisperPcThread_->start();
+    const QMap<QString, QString> whisperLanguageDirs{{"한국어", "ko"}, {"English", "en"}, {"日本語", "ja"}, {"中文", "zh"}, {"Deutsch", "de"}, {"Français", "fr"}, {"Español", "es"}, {"Nederlands", "nl"}};
+    const QString whisperBaseDir = QDir(qEnvironmentVariable("LOCALAPPDATA")).filePath("DragonMaleTranslate/models/whisper");
+    const QString whisperMicDir = whisperBaseDir + QLatin1Char('/') + whisperLanguageDirs.value(inputLanguage_->currentText(), QStringLiteral("ko"));
+    const QString whisperPcDir = whisperBaseDir + QLatin1Char('/') + whisperLanguageDirs.value(outputLanguage_->currentText(), QStringLiteral("en"));
+    QString whisperError;
     bool micInitialized = false, pcInitialized = false;
-    { QEventLoop initLoop; QMetaObject::invokeMethod(sherpaMic_, [this, &initLoop, &micInitialized, &sherpaError, sherpaMicDir] { micInitialized = sherpaMic_->initialize(sherpaMicDir, 2, &sherpaError); initLoop.quit(); }, Qt::QueuedConnection); initLoop.exec(); }
+    { QEventLoop initLoop; QMetaObject::invokeMethod(whisperMic_, [this, &initLoop, &micInitialized, &whisperError, whisperMicDir] { micInitialized = whisperMic_->initialize(whisperMicDir, 2, &whisperError); initLoop.quit(); }, Qt::QueuedConnection); initLoop.exec(); }
     if (micInitialized) {
-        { QEventLoop initLoop; QMetaObject::invokeMethod(sherpaPc_, [this, &initLoop, &pcInitialized, &sherpaError, sherpaPcDir] { pcInitialized = sherpaPc_->initialize(sherpaPcDir, 2, &sherpaError); initLoop.quit(); }, Qt::QueuedConnection); initLoop.exec(); }
+        { QEventLoop initLoop; QMetaObject::invokeMethod(whisperPc_, [this, &initLoop, &pcInitialized, &whisperError, whisperPcDir] { pcInitialized = whisperPc_->initialize(whisperPcDir, 2, &whisperError); initLoop.quit(); }, Qt::QueuedConnection); initLoop.exec(); }
     }
     if (micInitialized && pcInitialized) {
-        sherpaReady_ = true;
-        connect(sherpaMic_, &SherpaOnnxStreamingStt::partialTextChanged, this, [this](const QString &text) {
+        whisperReady_ = true;
+        connect(whisperMic_, &WhisperCppStt::partialTextChanged, this, [this](const QString &text) {
             lastMicPartial_ = text; micPartialText_ = text;
             micSemanticChunker_.update(text, audioElapsed_.elapsed()); updateLiveCaptions();
         });
-        connect(sherpaPc_, &SherpaOnnxStreamingStt::partialTextChanged, this, [this](const QString &text) {
+        connect(whisperPc_, &WhisperCppStt::partialTextChanged, this, [this](const QString &text) {
             lastPcPartial_ = text; pcPartialText_ = text;
             pcSemanticChunker_.update(text, audioElapsed_.elapsed()); updateLiveCaptions();
         });
-        connect(sherpaMic_, &SherpaOnnxStreamingStt::endpointDetected, this, [this](const QString &text) {
+        connect(whisperMic_, &WhisperCppStt::endpointDetected, this, [this](const QString &text) {
             micPartialText_ = text; micSemanticChunker_.update(text, audioElapsed_.elapsed()); micEndpointPending_ = true;
         });
-        connect(sherpaPc_, &SherpaOnnxStreamingStt::endpointDetected, this, [this](const QString &text) {
+        connect(whisperPc_, &WhisperCppStt::endpointDetected, this, [this](const QString &text) {
             pcPartialText_ = text; pcSemanticChunker_.update(text, audioElapsed_.elapsed()); pcEndpointPending_ = true;
         });
-        connect(sherpaMic_, &SherpaOnnxStreamingStt::engineError, this, [this](const QString &e) { sttStatus_->setText(QStringLiteral("Sherpa 마이크 오류: ") + e); });
-        connect(sherpaPc_, &SherpaOnnxStreamingStt::engineError, this, [this](const QString &e) { sttStatus_->setText(QStringLiteral("Sherpa PC 오디오 오류: ") + e); });
+        connect(whisperMic_, &WhisperCppStt::engineError, this, [this](const QString &e) { sttStatus_->setText(QStringLiteral("Whisper 마이크 오류: ") + e); });
+        connect(whisperPc_, &WhisperCppStt::engineError, this, [this](const QString &e) { sttStatus_->setText(QStringLiteral("Whisper PC 오디오 오류: ") + e); });
         QString micProvider, pcProvider;
-        { QEventLoop initLoop; QMetaObject::invokeMethod(sherpaMic_, [this, &initLoop, &micProvider] { micProvider = sherpaMic_->activeProvider(); initLoop.quit(); }, Qt::QueuedConnection); initLoop.exec(); }
-        { QEventLoop initLoop; QMetaObject::invokeMethod(sherpaPc_, [this, &initLoop, &pcProvider] { pcProvider = sherpaPc_->activeProvider(); initLoop.quit(); }, Qt::QueuedConnection); initLoop.exec(); }
+        { QEventLoop initLoop; QMetaObject::invokeMethod(whisperMic_, [this, &initLoop, &micProvider] { micProvider = whisperMic_->activeProvider(); initLoop.quit(); }, Qt::QueuedConnection); initLoop.exec(); }
+        { QEventLoop initLoop; QMetaObject::invokeMethod(whisperPc_, [this, &initLoop, &pcProvider] { pcProvider = whisperPc_->activeProvider(); initLoop.quit(); }, Qt::QueuedConnection); initLoop.exec(); }
         sttStatus_->setText(QStringLiteral("로컬 실시간 자막 준비 완료 · 마이크: %1 · PC: %2 · 의미 단위 AI 번역 대기")
             .arg(micProvider, pcProvider));
     } else {
-        stopSherpaWorkers();
+        stopWhisperWorkers();
         audioSource_->stop(); delete audioSource_; audioSource_ = nullptr; audioInputDevice_ = nullptr;
         QMessageBox::critical(this, QStringLiteral("로컬 음성인식 엔진 준비 실패"),
-            QStringLiteral("이번 버전은 음성 원본을 클라우드로 보내지 않습니다. Sherpa-ONNX 실행 라이브러리와 입력/출력 언어 모델을 먼저 준비해야 합니다.\n\n%1").arg(sherpaError));
+            QStringLiteral("음성 원본은 클라우드로 보내지 않습니다. Whisper 실행 파일과 모델의 설치 상태를 확인하세요.\n\n%1").arg(whisperError));
         return;
     }
     micSemanticChunker_.reset(); pcSemanticChunker_.reset(); translationQueue_.clear();
@@ -886,10 +890,10 @@ void MainWindow::startMicrophone()
         const bool loopbackStarted = pcLoopback_->start(
             [this](std::vector<float> chunk) {
                 QMetaObject::invokeMethod(this, [this, chunk = std::move(chunk)]() mutable {
-                    if (sherpaReady_ && sherpaPc_ && !chunk.empty()) {
+                    if (whisperReady_ && whisperPc_ && !chunk.empty()) {
                         const QVector<float> audio(chunk.begin(), chunk.end());
-                        QMetaObject::invokeMethod(sherpaPc_, [this, audio] {
-                            if (sherpaPc_) sherpaPc_->acceptAudio(audio.constData(), audio.size(), 16000);
+                        QMetaObject::invokeMethod(whisperPc_, [this, audio] {
+                            if (whisperPc_) whisperPc_->acceptAudio(audio.constData(), audio.size(), 16000);
                         }, Qt::QueuedConnection);
                     }
                 }, Qt::QueuedConnection);
@@ -927,37 +931,59 @@ void MainWindow::startMicrophone()
 
 void MainWindow::stopMicrophone()
 {
-    audioTimer_->stop();
+    // Invalidate any in-flight translation result so it cannot repopulate a
+    // screen that the user has just cleared or append data to a new session.
+    ++sessionGeneration_;
+    streamingCaptureActive_ = false;
+    if (audioTimer_) audioTimer_->stop();
+    if (streamingTimer_) streamingTimer_->stop();
+
     if (pcLoopback_) { pcLoopback_->stop(); pcLoopback_.reset(); }
     if (audioSource_) {
         audioSource_->stop();
         delete audioSource_;
         audioSource_ = nullptr;
     }
-    if (!pendingAudioBytes_.isEmpty()) {
-        // Incomplete trailing sample frame is intentionally discarded.
-        pendingAudioBytes_.clear();
-    }
     audioInputDevice_ = nullptr;
-    // Keep both local recognizers alive until the semantic timer flushes their last hypotheses.
-    audioLevel_->setValue(0);
-    if (pcAudioStatus_) { pcAudioStatus_->setText("●  PC 오디오 대기"); pcAudioStatus_->setObjectName("mutedPill"); pcAudioStatus_->style()->unpolish(pcAudioStatus_); pcAudioStatus_->style()->polish(pcAudioStatus_); }
-    micStatus_->setText("●  마이크 대기");
-    micStatus_->setObjectName("mutedPill");
-    micStatus_->style()->unpolish(micStatus_);
-    micStatus_->style()->polish(micStatus_);
-    audioDevice_->setEnabled(!QMediaDevices::audioInputs().isEmpty());
+    pendingAudioBytes_.clear();
+
+    // Stop both recognizer worker threads now. A stop/reset action must not
+    // leave the semantic timer waiting for an endpoint that will never arrive.
+    if (whisperMic_) whisperMic_->cancel();
+    if (whisperPc_) whisperPc_->cancel();
+    for (QThread *thread : {whisperMicThread_, whisperPcThread_}) {
+        if (thread) { thread->quit(); thread->wait(); delete thread; }
+    }
+    whisperMicThread_ = nullptr; whisperPcThread_ = nullptr;
+    whisperMic_ = nullptr; whisperPc_ = nullptr; whisperReady_ = false;
+
+    micSemanticChunker_.reset();
+    pcSemanticChunker_.reset();
+    translationQueue_.clear();
+    micPartialText_.clear(); pcPartialText_.clear();
+    lastMicPartial_.clear(); lastPcPartial_.clear();
+    micEndpointPending_ = false; pcEndpointPending_ = false;
+
+    if (audioLevel_) audioLevel_->setValue(0);
+    if (pcAudioStatus_) {
+        pcAudioStatus_->setText("●  PC 오디오 대기");
+        pcAudioStatus_->setObjectName("mutedPill");
+        pcAudioStatus_->style()->unpolish(pcAudioStatus_); pcAudioStatus_->style()->polish(pcAudioStatus_);
+    }
+    if (micStatus_) {
+        micStatus_->setText("●  마이크 대기");
+        micStatus_->setObjectName("mutedPill");
+        micStatus_->style()->unpolish(micStatus_); micStatus_->style()->polish(micStatus_);
+    }
+    if (audioDevice_) audioDevice_->setEnabled(!QMediaDevices::audioInputs().isEmpty());
     if (pcLoopbackEnabled_) pcLoopbackEnabled_->setEnabled(true);
-    micStartButton_->setEnabled(audioDevice_->isEnabled());
-    micStopButton_->setEnabled(false);
-    if (micDuration_)
-        micDuration_->setText(QString("캡처 종료 · 총 %1 KB 수신").arg(capturedBytes_ / 1024));
-    streamingCaptureActive_ = false;
-    micEndpointPending_ = true; pcEndpointPending_ = true;
-    // Keep the semantic timer alive to flush each track's final recognized phrase.
-    // can append their final samples before the final-tail flush runs.
-    transcribeButton_->setEnabled(false);
-    sttStatus_->setText(QStringLiteral("수집 종료 · 로컬 인식의 마지막 의미 단위를 번역 중입니다."));
+    if (micStartButton_) micStartButton_->setEnabled(audioDevice_ && audioDevice_->isEnabled());
+    if (micStopButton_) micStopButton_->setEnabled(false);
+    if (transcribeButton_) transcribeButton_->setEnabled(false);
+    if (micDuration_) micDuration_->setText(QStringLiteral("캡처 중지 · %1 KB 수신").arg(capturedBytes_ / 1024));
+    if (sttStatus_) sttStatus_->setText(transcriptionThread_ && transcriptionThread_->isRunning()
+        ? QStringLiteral("캡처 중지 · 진행 중인 번역 응답을 폐기하고 있습니다.")
+        : QStringLiteral("캡처와 로컬 인식 세션이 완전히 초기화되었습니다. 다시 시작할 수 있습니다."));
 }
 
 void MainWindow::appendCapturedAudio(const QByteArray &data)
@@ -976,8 +1002,8 @@ void MainWindow::appendCapturedAudio(const QByteArray &data)
     pendingAudioBytes_.remove(0, completeBytes);
     const auto *raw = reinterpret_cast<const unsigned char *>(complete.constData());
     const qsizetype frames = complete.size() / frameBytes;
-    std::vector<float> sherpaChunk;
-    sherpaChunk.reserve(static_cast<size_t>(frames));
+    std::vector<float> whisperChunk;
+    whisperChunk.reserve(static_cast<size_t>(frames));
 
     for (qsizetype frame = 0; frame < frames; ++frame) {
         double mixed = 0.0;
@@ -1009,13 +1035,13 @@ void MainWindow::appendCapturedAudio(const QByteArray &data)
             mixed += value;
         }
         const float mono = static_cast<float>(mixed / channels);
-        sherpaChunk.push_back(mono);
+        whisperChunk.push_back(mono);
     }
-    if (sherpaReady_ && sherpaMic_ && !sherpaChunk.empty()) {
-        const QVector<float> audio(sherpaChunk.begin(), sherpaChunk.end());
+    if (whisperReady_ && whisperMic_ && !whisperChunk.empty()) {
+        const QVector<float> audio(whisperChunk.begin(), whisperChunk.end());
         const int rate = captureFormat_.sampleRate();
-        QMetaObject::invokeMethod(sherpaMic_, [this, audio, rate] {
-            if (sherpaMic_) sherpaMic_->acceptAudio(audio.constData(), audio.size(), rate);
+        QMetaObject::invokeMethod(whisperMic_, [this, audio, rate] {
+            if (whisperMic_) whisperMic_->acceptAudio(audio.constData(), audio.size(), rate);
         }, Qt::QueuedConnection);
     }
 }
@@ -1038,9 +1064,9 @@ void MainWindow::processStreamingChunks()
         sttStatus_->setText(QStringLiteral("온라인 AI 번역 연결 정보가 없습니다."));
         return;
     }
-    if (!sherpaReady_) {
+    if (!whisperReady_) {
         streamingTimer_->stop();
-        sttStatus_->setText(QStringLiteral("로컬 Sherpa-ONNX가 준비되지 않았습니다."));
+        sttStatus_->setText(QStringLiteral("로컬 Whisper가 준비되지 않았습니다."));
         return;
     }
 
@@ -1063,11 +1089,13 @@ void MainWindow::processStreamingChunks()
     if (translationQueue_.isEmpty()) {
         if (flush) {
             streamingTimer_->stop();
-            for (QThread *thread : {sherpaMicThread_, sherpaPcThread_}) {
+            if (whisperMic_) whisperMic_->cancel();
+            if (whisperPc_) whisperPc_->cancel();
+            for (QThread *thread : {whisperMicThread_, whisperPcThread_}) {
                 if (thread) { thread->quit(); thread->wait(); delete thread; }
             }
-            sherpaMicThread_ = nullptr; sherpaPcThread_ = nullptr;
-            sherpaMic_ = nullptr; sherpaPc_ = nullptr; sherpaReady_ = false;
+            whisperMicThread_ = nullptr; whisperPcThread_ = nullptr;
+            whisperMic_ = nullptr; whisperPc_ = nullptr; whisperReady_ = false;
             sttStatus_->setText(QStringLiteral("로컬 음성인식 및 대기 중인 번역 처리가 끝났습니다."));
             transcribeButton_->setEnabled(false);
         } else {
@@ -1079,14 +1107,21 @@ void MainWindow::processStreamingChunks()
     QList<PendingTranslation> batch;
     while (!translationQueue_.isEmpty() && batch.size() < 2)
         batch.push_back(translationQueue_.dequeue());
-    transcriptionThread_ = QThread::create([this, batch, accountId, apiToken] {
+    const quint64 requestGeneration = sessionGeneration_;
+    transcriptionThread_ = QThread::create([this, batch, accountId, apiToken, requestGeneration] {
         struct Result { QString label, source, translated, error; };
         QList<Result> results;
         for (const auto &job : batch) {
             const auto translated = translateWithCloudflareAi(job.text, job.sourceLanguage, job.targetLanguage, accountId, apiToken);
             results.push_back({job.label, job.text, translated.first, translated.second});
         }
-        QMetaObject::invokeMethod(this, [this, results] {
+        QMetaObject::invokeMethod(this, [this, results, requestGeneration] {
+            if (transcriptionThread_) { transcriptionThread_->wait(); delete transcriptionThread_; transcriptionThread_ = nullptr; }
+            if (requestGeneration != sessionGeneration_) {
+                if (sttStatus_) sttStatus_->setText(QStringLiteral("이전 세션의 번역 응답을 폐기했습니다. 다시 시작할 수 있습니다."));
+                if (micStartButton_) micStartButton_->setEnabled(audioDevice_ && audioDevice_->isEnabled());
+                return;
+            }
             for (const auto &item : results) {
                 sourceText_->append(QStringLiteral("\n\n%1 확정: %2").arg(item.label, item.source));
                 if (!item.translated.isEmpty()) {
@@ -1096,7 +1131,6 @@ void MainWindow::processStreamingChunks()
                     translatedText_->append(item.label + QStringLiteral(" 번역 실패: ") + item.error);
                 }
             }
-            if (transcriptionThread_) { transcriptionThread_->wait(); delete transcriptionThread_; transcriptionThread_ = nullptr; }
             if (!translationQueue_.isEmpty() || micEndpointPending_ || pcEndpointPending_ || !streamingCaptureActive_)
                 QTimer::singleShot(0, this, &MainWindow::processStreamingChunks);
         }, Qt::QueuedConnection);

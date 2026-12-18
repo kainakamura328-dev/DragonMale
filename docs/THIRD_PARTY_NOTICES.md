@@ -1,7 +1,13 @@
 # Third-party notices
 
-## Sherpa-ONNX
-Local streaming speech recognition uses Sherpa-ONNX. See the upstream project and license: https://github.com/k2-fsa/sherpa-onnx
+## whisper.cpp
 
-## Cloudflare Workers AI M2M100
-Only committed recognized text chunks are sent to `@cf/meta/m2m100-1.2b` for translation. See https://developers.cloudflare.com/workers-ai/models/m2m100-1.2b/ for model details, terms and current pricing.
+The local speech-recognition runtime is whisper.cpp. Upstream project and license: https://github.com/ggml-org/whisper.cpp (MIT).
+
+## Whisper model
+
+The multilingual `ggml-large-v3-turbo-q5_0.bin` model is obtained from the `ggerganov/whisper.cpp` Hugging Face repository. Review the upstream model card and applicable model terms before redistribution. The model is downloaded directly by the end-user installer and is not included in this source package.
+
+## Qt
+
+The desktop application uses Qt 6. Review Qt licensing terms for the distribution configuration.

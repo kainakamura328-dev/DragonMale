@@ -1,0 +1,1 @@
+The multilingual ggml-large-v3-turbo-q5_0.bin model is downloaded to the user's LOCALAPPDATA by scripts/install_runtime_on_pc.ps1. It is intentionally not committed to this repository or downloaded in CI.

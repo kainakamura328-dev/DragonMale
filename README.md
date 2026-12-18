@@ -1,8 +1,12 @@
-# DragonMale Translate CPU v0.13.0
+# DragonMale Translate CPU Edition v0.14.0
 
-GitHub Actions builds and packages only the Qt/C++ application. It does **not** download Sherpa-ONNX or speech models. When the user starts recording on their own Windows PC for the first time, the EXE invokes `setup/install_runtime_on_pc.ps1` to download the CPU runtime and Korean/English models into `%LOCALAPPDATA%\DragonMaleTranslate`.
+Windows x64 desktop application for independent microphone and PC-system-audio capture, local speech recognition, and semantic-chunk online translation. Text-to-speech is not included in this stage.
 
-The Sherpa C API is loaded dynamically at runtime; no Sherpa SDK import library is required by the CI build.
+## Local speech recognition
+
+The CPU edition uses **whisper.cpp** with the multilingual `large-v3-turbo` Q5_0 model. GitHub Actions builds only the Qt/C++ application; it does not download the runtime or the approximately 547 MiB model. On the first recording attempt, the app runs `setup/install_runtime_on_pc.ps1` on the user's PC and installs the runtime/model under `%LOCALAPPDATA%\DragonMaleTranslate`. The model is multilingual; the selected input/output language is passed separately for each audio track.
+
+Audio from the microphone and Windows loopback is processed independently. The current adapter uses overlapping six-second WAV windows with a three-second hop and silence-based utterance finalization. This is **windowed batch inference**, not token-level streaming; CPU speed and latency must be measured on the target PC. The large model may lag on some CPUs, especially when both audio tracks are active.
 
 ## Build
 
@@ -10,6 +14,10 @@ Use the GitHub Actions workflow `Windows CPU Edition build`. The artifact contai
 
 ## First run
 
-Select Start/Record in the app. If local AI assets are missing, the app downloads them on this PC and reports progress. Downloads are reused on later launches. The app requires an internet connection for first-run setup and Cloudflare Free credentials for online translation.
+Start recording. If the local Whisper runtime/model is missing, the app downloads them on this PC. An internet connection is required for first-run setup and Cloudflare Free credentials are required for online translation. The original audio is not uploaded by the STT adapter. No paid provider fallback or automatic billing is configured.
 
-No paid provider fallback or automatic billing is configured.
+## Important limitations
+
+- This source change has not yet been validated by a Windows MSVC/Qt build or a real microphone accuracy/latency test.
+- Whisper CLI is started for each recognition window, which reloads the model and can cause significant latency. A persistent `whisper-server` backend is the next optimization before calling this truly real-time.
+- The large-v3-turbo Q5_0 model improves recognition capability over the previous small streaming model, but cannot guarantee a specific accuracy percentage.

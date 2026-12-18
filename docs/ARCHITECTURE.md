@@ -1,9 +1,10 @@
-# Architecture v0.12.0
+# Architecture
 
-- Microphone capture: Qt Multimedia, mono float PCM.
-- PC system capture: Windows WASAPI loopback, independent mono 16 kHz stream.
-- Local speech recognition: separate Sherpa-ONNX online transducer recognizer per source.
-- Semantic chunking: stable partial text, punctuation/clause boundaries, and Sherpa endpoint flush.
-- Online translation: Cloudflare Workers AI `@cf/meta/m2m100-1.2b` receives only committed text chunks.
-- No audio upload for STT, no TTS, no fully offline translation in this phase.
-- No paid-provider fallback. Cloudflare account-level billing remains the account owner's responsibility; keep a no-payment/no-billing configuration for a strict zero-cost setup.
+- Audio capture: microphone and Windows WASAPI loopback are independent tracks.
+- Local speech recognition: each track uses whisper.cpp CPU with multilingual large-v3-turbo Q5_0.
+- Recognition adapter: six-second overlapping WAV windows, three-second hop, per-track language selection, and silence-based finalization.
+- Semantic chunking: only completed clauses are sent to Cloudflare Workers AI M2M100.
+- No original audio is sent to the translation service; only recognized text is sent.
+- Text-to-speech is not part of this stage.
+
+The current CLI adapter reloads the model for each window and is a functional integration draft, not yet a production low-latency streaming engine. A persistent whisper-server backend and real Windows latency/accuracy tests remain necessary.
