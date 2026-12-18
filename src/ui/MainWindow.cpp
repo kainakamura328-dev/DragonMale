@@ -120,6 +120,30 @@ QByteArray makePcmWav16k(const std::vector<float>& input, int sourceRate)
     return wav;
 }
 
+// Gentle speech cleanup: high-pass rumble removal plus a soft noise gate.
+// A soft gate is used to avoid chopping quiet consonants and speech endings.
+void suppressBackgroundNoise(std::vector<float>& samples, int sampleRate)
+{
+    if (samples.empty() || sampleRate <= 0) return;
+    const float alpha = static_cast<float>(std::exp(-2.0 * 3.141592653589793 * 85.0 / sampleRate));
+    float previousInput = 0.0f;
+    float previousOutput = 0.0f;
+    for (float& sample : samples) {
+        const float input = sample;
+        float filtered = alpha * (previousOutput + input - previousInput);
+        previousInput = input;
+        previousOutput = filtered;
+        const float magnitude = std::abs(filtered);
+        constexpr float floorLevel = 0.0025f;
+        constexpr float fullLevel = 0.0090f;
+        if (magnitude < fullLevel) {
+            const float gain = std::clamp((magnitude - floorLevel) / (fullLevel - floorLevel), 0.0f, 1.0f);
+            filtered *= gain;
+        }
+        sample = std::clamp(filtered, -1.0f, 1.0f);
+    }
+}
+
 struct CloudflareSttResult { bool success = false; QString text; QString error; };
 
 CloudflareSttResult cloudflareTranscribe(const std::vector<float>& samples, int sampleRate,
@@ -180,7 +204,7 @@ QPair<QString, QString> translateWithMyMemory(const QString& text, const QString
     QUrl url(QStringLiteral("https://api.mymemory.translated.net/get"));
     QUrlQuery query; query.addQueryItem("q", text); query.addQueryItem("langpair", source + "|" + target); url.setQuery(query);
     QNetworkRequest request(url);
-    request.setHeader(QNetworkRequest::UserAgentHeader, "DragonMale-Translate/0.9.0");
+    request.setHeader(QNetworkRequest::UserAgentHeader, "DragonMale-Translate/0.9.1");
     QNetworkReply* reply = manager.get(request);
     QEventLoop loop; QObject::connect(reply, &QNetworkReply::finished, &loop, &QEventLoop::quit);
     QTimer timeout; timeout.setSingleShot(true);
@@ -327,7 +351,7 @@ void MainWindow::buildUi()
     sideInfoText->setWordWrap(true);
     sideInfoLayout->addWidget(sideInfoTitle); sideInfoLayout->addWidget(sideInfoValue); sideInfoLayout->addWidget(sideInfoText);
     sideLayout->addWidget(sideInfo);
-    auto *version = makeCaption("VERSION 0.9.0  •  WINDOWS 11");
+    auto *version = makeCaption("VERSION 0.9.1  •  WINDOWS 11");
     sideLayout->addWidget(version);
 
     rootLayout->addWidget(sidebar);
@@ -370,16 +394,22 @@ void MainWindow::buildUi()
     auto *languageCard = makeCard(content);
     auto *languageLayout = new QHBoxLayout(languageCard);
     languageLayout->setContentsMargins(18, 13, 18, 13);
-    auto *languageLabel = new QLabel("양방향 언어"); languageLabel->setObjectName("sectionTitle");
+    auto *languageLabel = new QLabel("통역 언어 설정"); languageLabel->setObjectName("sectionTitle");
     inputLanguage_ = new QComboBox;
-    inputLanguage_->addItems({"자동 감지", "한국어", "English", "日本語", "中文", "Deutsch", "Français", "Español", "Nederlands"});
+    inputLanguage_->addItems({"한국어", "English", "日本語", "中文", "Deutsch", "Français", "Español", "Nederlands"});
     outputLanguage_ = new QComboBox;
     outputLanguage_->addItems({"한국어", "English", "日本語", "中文", "Deutsch", "Français", "Español", "Nederlands"});
-    inputLanguage_->setToolTip("내가 마이크로 말하는 언어이며, 상대방 음성의 번역 목표 언어이기도 합니다.");
-    outputLanguage_->setToolTip("상대방이 말하는 언어이며, 내 마이크 음성의 번역 목표 언어이기도 합니다.");
+    inputLanguage_->setToolTip("내가 마이크로 말하는 언어입니다. 상대방 음성은 이 언어로 번역됩니다.");
+    outputLanguage_->setToolTip("상대방이 PC 시스템 오디오로 말하는 언어입니다. 내 마이크 음성은 이 언어로 번역됩니다.");
     auto *arrow = new QLabel("→"); arrow->setStyleSheet("color:#4bd6c2;font-size:19pt;font-weight:800;padding:0 10px;");
     languageLayout->addWidget(languageLabel); languageLayout->addStretch();
-    languageLayout->addWidget(inputLanguage_); languageLayout->addWidget(arrow); languageLayout->addWidget(outputLanguage_);
+    auto *myLanguageLabel = new QLabel("내 언어");
+    auto *partnerLanguageLabel = new QLabel("상대방 언어");
+    languageLayout->addWidget(myLanguageLabel);
+    languageLayout->addWidget(inputLanguage_);
+    languageLayout->addWidget(arrow);
+    languageLayout->addWidget(partnerLanguageLabel);
+    languageLayout->addWidget(outputLanguage_);
     mainLayout->addWidget(languageCard);
 
     // Real microphone capture and input monitor
@@ -1011,7 +1041,7 @@ void MainWindow::processStreamingChunks()
                 for (size_t i = pos; i < pos + frame; ++i)
                     energy += static_cast<long double>(source[offset + i]) * source[offset + i];
                 const double rms = std::sqrt(static_cast<double>(energy / frame));
-                if (rms < 0.012) silentRun += frame;
+                if (rms < 0.008) silentRun += frame;
                 else silentRun = 0;
                 if (silentRun >= silenceSamples) {
                     boundary = pos + frame;
@@ -1043,14 +1073,17 @@ void MainWindow::processStreamingChunks()
     }
 
     const QMap<QString, QString> languageCodes{{"한국어", "ko"}, {"English", "en"}, {"日本語", "ja"}, {"中文", "zh"}, {"Deutsch", "de"}, {"Français", "fr"}, {"Español", "es"}, {"Nederlands", "nl"}};
-    const QString inputLabel = inputLanguage_->currentText();
-    const QString outputLabel = outputLanguage_->currentText();
-    const QString micLanguage = inputLabel == "자동 감지" ? QString() : languageCodes.value(inputLabel);
-    const QString pcLanguage = languageCodes.value(outputLabel);
-    const QString micSource = micLanguage.isEmpty() ? QString() : micLanguage;
-    const QString pcSource = pcLanguage;
-    const QString micTarget = languageCodes.value(outputLabel);
-    const QString pcTarget = inputLabel == "자동 감지" ? QString() : languageCodes.value(inputLabel);
+    // Microphone = user's language; PC loopback = conversation partner's language.
+    // Each stream is explicitly transcribed in its configured source language,
+    // then translated into the opposite configured language.
+    const QString myLanguageCode = languageCodes.value(inputLanguage_->currentText());
+    const QString partnerLanguageCode = languageCodes.value(outputLanguage_->currentText());
+    const QString micLanguage = myLanguageCode;
+    const QString pcLanguage = partnerLanguageCode;
+    const QString micSource = myLanguageCode;
+    const QString pcSource = partnerLanguageCode;
+    const QString micTarget = partnerLanguageCode;
+    const QString pcTarget = myLanguageCode;
 
     sttStatus_->setText("온라인 음성인식 중 · 음성 구간 분석 후 의미가 형성된 부분을 번역합니다...");
     transcriptionThread_ = QThread::create([this, micSegment = std::move(micSegment), pcSegment = std::move(pcSegment),
@@ -1060,7 +1093,9 @@ void MainWindow::processStreamingChunks()
                            const QString& sttLanguage, const QString& sourceLanguage, const QString& targetLanguage) -> Item {
             Item item; item.label = label;
             if (audio.empty()) return item;
-            const auto stt = cloudflareTranscribe(audio, rate, accountId, apiToken, sttLanguage);
+            auto cleanedAudio = audio;
+            suppressBackgroundNoise(cleanedAudio, rate);
+            const auto stt = cloudflareTranscribe(cleanedAudio, rate, accountId, apiToken, sttLanguage);
             item.source = stt.text;
             if (!stt.success) { item.error = stt.error; return item; }
             if (targetLanguage.isEmpty()) {
@@ -1126,7 +1161,7 @@ void MainWindow::processStreamingChunks()
 
 void MainWindow::transcribeCapturedAudio()
 {
-    // All processing is automatic while recording in v0.9.0.
+    // All processing is automatic while recording in v0.9.1.
     statusBar()->showMessage("실시간 처리 모드에서는 별도 일괄 변환이 필요하지 않습니다.", 3000);
 }
 
@@ -1210,8 +1245,11 @@ void MainWindow::loadSettings()
     autoSpeed_->setChecked(s.autoSpeed);
     autoSend_->setChecked(s.autoSend);
     pcLoopbackEnabled_->setChecked(s.capturePcAudio);
-    inputLanguage_->setCurrentText(s.inputLanguage);
-    outputLanguage_->setCurrentText(s.outputLanguage);
+    // Migrate old "자동 감지" preference to a concrete source language.
+    const int myLanguageIndex = inputLanguage_->findText(s.inputLanguage);
+    inputLanguage_->setCurrentIndex(myLanguageIndex >= 0 ? myLanguageIndex : inputLanguage_->findText("한국어"));
+    const int partnerLanguageIndex = outputLanguage_->findText(s.outputLanguage);
+    outputLanguage_->setCurrentIndex(partnerLanguageIndex >= 0 ? partnerLanguageIndex : outputLanguage_->findText("English"));
     cloudflareAccountIdEdit_->setText(s.cloudflareAccountId);
     cloudflareApiTokenEdit_->setText(s.cloudflareApiToken);
 }

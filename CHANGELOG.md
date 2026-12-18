@@ -1,6 +1,15 @@
 # Changelog
 
-## 0.9.0 — Online STT and utterance translation
+## 0.9.1 — Explicit bidirectional languages and noise reduction
+- Separate explicit selectors for the user's microphone language and the conversation partner's PC-audio language.
+- Microphone audio is transcribed in the user's selected language and translated into the partner's language.
+- PC loopback audio is transcribed in the partner's selected language and translated into the user's language.
+- Removed automatic language detection from the selector to prevent empty/wrong source-target mappings; old saved "자동 감지" settings migrate to Korean/English defaults.
+- Added gentle high-pass filtering and soft noise gating before STT; relaxed VAD silence threshold to reduce clipping.
+- TTS remains disabled; no paid API fallback is added.
+
+
+## 0.9.1 — Online STT and utterance translation
 - Removed local Whisper.cpp and model download dependency.
 - Added Cloudflare Workers AI Whisper Large-v3 Turbo REST transcription for short VAD segments.
 - Added VAD-oriented segment extraction and immediate per-segment MyMemory text translation.

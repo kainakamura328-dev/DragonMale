@@ -1,4 +1,4 @@
-# 구현 상태 — 0.9.0
+# 구현 상태 — 0.9.1
 
 ## 반영한 소스 변경
 - Qt Widgets / Multimedia / Network 기반 UI와 오디오 캡처 구조 유지
