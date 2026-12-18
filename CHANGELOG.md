@@ -1,3 +1,12 @@
+# Changelog
+
+## v0.11.0 — CPU / NVIDIA editions
+- Added separate CPU and CUDA build profiles for Sherpa-ONNX local streaming STT.
+- NVIDIA build requests CUDA and retries CPU if CUDA recognizer initialization fails.
+- Build script accepts `-SttProvider CPU|CUDA` and `-SherpaOnnxRoot`.
+- Added runtime status text showing the provider selected for microphone and PC streams.
+- Corrected implementation documentation to distinguish partial local captions from cloud segment translation.
+
 ## 0.10.0 — Dual-track foundation
 - Preserved Cloudflare Whisper Large-v3 Turbo as the full-utterance correction path.
 - Added an optional native Sherpa-ONNX streaming C-API adapter and CMake SDK integration switch.

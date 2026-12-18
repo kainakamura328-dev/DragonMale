@@ -36,7 +36,11 @@ bool SherpaOnnxStreamingStt::initialize(const QString &modelDirectory, int cpuTh
     const QByteArray dec = QFileInfo(decoder).absoluteFilePath().toLocal8Bit();
     const QByteArray joi = QFileInfo(joiner).absoluteFilePath().toLocal8Bit();
     const QByteArray tok = QFileInfo(tokens).absoluteFilePath().toLocal8Bit();
-    const QByteArray provider("cpu");
+#ifdef DMT_STT_PROVIDER_CUDA
+    QByteArray provider("cuda");
+#else
+    QByteArray provider("cpu");
+#endif
     const QByteArray method("greedy_search");
     config.model_config.transducer.encoder = enc.constData();
     config.model_config.transducer.decoder = dec.constData();
@@ -54,8 +58,28 @@ bool SherpaOnnxStreamingStt::initialize(const QString &modelDirectory, int cpuTh
     if (recognizer_) { SherpaOnnxDestroyOnlineRecognizer(recognizer_); recognizer_ = nullptr; }
     recognizer_ = SherpaOnnxCreateOnlineRecognizer(&config);
     if (!recognizer_) {
-        if (error) *error = QStringLiteral("Sherpa-ONNX 인식기를 만들지 못했습니다. 모델 형식과 런타임 DLL을 확인하세요.");
-        return false;
+#ifdef DMT_STT_PROVIDER_CUDA
+#ifdef DMT_STT_ALLOW_CPU_FALLBACK
+        // A CUDA-enabled SDK is required for GPU execution. If its CUDA/cuDNN
+        // runtime is unavailable or GPU initialization fails, retry on CPU.
+        provider = QByteArray("cpu");
+        config.model_config.provider = provider.constData();
+        recognizer_ = SherpaOnnxCreateOnlineRecognizer(&config);
+        if (recognizer_) {
+            activeProvider_ = QStringLiteral("CPU (CUDA 초기화 실패로 대체)");
+        }
+#endif
+#endif
+        if (!recognizer_) {
+            if (error) *error = QStringLiteral("Sherpa-ONNX 인식기를 만들지 못했습니다. SDK, 모델 형식 및 CPU/CUDA 런타임 DLL을 확인하세요.");
+            return false;
+        }
+    } else {
+#ifdef DMT_STT_PROVIDER_CUDA
+        activeProvider_ = QStringLiteral("NVIDIA CUDA GPU");
+#else
+        activeProvider_ = QStringLiteral("CPU");
+#endif
     }
     stream_ = SherpaOnnxCreateOnlineStream(recognizer_);
     if (!stream_) {
@@ -133,4 +157,9 @@ bool SherpaOnnxStreamingStt::isAvailable() const
 #else
     return false;
 #endif
+}
+
+QString SherpaOnnxStreamingStt::activeProvider() const
+{
+    return activeProvider_;
 }

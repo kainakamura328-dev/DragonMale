@@ -21,6 +21,7 @@ public:
     void acceptAudio(const float *samples, int count, int sampleRate);
     void reset();
     bool isAvailable() const;
+    QString activeProvider() const;
 
 signals:
     void partialTextChanged(const QString &text);
@@ -33,4 +34,5 @@ private:
     const SherpaOnnxOnlineStream *stream_ = nullptr;
 #endif
     QString lastText_;
+    QString activeProvider_;
 };

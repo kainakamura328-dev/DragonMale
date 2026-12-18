@@ -875,7 +875,10 @@ void MainWindow::startMicrophone()
         });
         connect(sherpaMic_.get(), &SherpaOnnxStreamingStt::engineError, this, [this](const QString &e) { sttStatus_->setText(QStringLiteral("Sherpa 마이크 오류: ") + e); });
         connect(sherpaPc_.get(), &SherpaOnnxStreamingStt::engineError, this, [this](const QString &e) { sttStatus_->setText(QStringLiteral("Sherpa PC 오디오 오류: ") + e); });
-        sttStatus_->setText(QStringLiteral("Sherpa-ONNX 로컬 실시간 자막 + Cloudflare 정밀 인식/번역 준비 완료"));
+        const QString micProvider = sherpaMic_->activeProvider();
+        const QString pcProvider = sherpaPc_->activeProvider();
+        sttStatus_->setText(QStringLiteral("로컬 실시간 자막 준비 완료 · 마이크: %1 · PC: %2 · Cloudflare 정밀 인식/번역 대기")
+            .arg(micProvider, pcProvider));
     } else {
         sherpaMic_.reset(); sherpaPc_.reset();
         sttStatus_->setText(QStringLiteral("Sherpa-ONNX 모델/런타임을 찾지 못했습니다. Cloudflare 음성인식/번역 경로로 계속합니다: ") + sherpaError);
