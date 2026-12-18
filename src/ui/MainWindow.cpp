@@ -204,7 +204,7 @@ QPair<QString, QString> translateWithMyMemory(const QString& text, const QString
     QUrl url(QStringLiteral("https://api.mymemory.translated.net/get"));
     QUrlQuery query; query.addQueryItem("q", text); query.addQueryItem("langpair", source + "|" + target); url.setQuery(query);
     QNetworkRequest request(url);
-    request.setHeader(QNetworkRequest::UserAgentHeader, "DragonMale-Translate/0.9.1");
+    request.setHeader(QNetworkRequest::UserAgentHeader, "DragonMale-Translate/0.9.2");
     QNetworkReply* reply = manager.get(request);
     QEventLoop loop; QObject::connect(reply, &QNetworkReply::finished, &loop, &QEventLoop::quit);
     QTimer timeout; timeout.setSingleShot(true);
@@ -351,7 +351,7 @@ void MainWindow::buildUi()
     sideInfoText->setWordWrap(true);
     sideInfoLayout->addWidget(sideInfoTitle); sideInfoLayout->addWidget(sideInfoValue); sideInfoLayout->addWidget(sideInfoText);
     sideLayout->addWidget(sideInfo);
-    auto *version = makeCaption("VERSION 0.9.1  •  WINDOWS 11");
+    auto *version = makeCaption("VERSION 0.9.2  •  WINDOWS 11");
     sideLayout->addWidget(version);
 
     rootLayout->addWidget(sidebar);
@@ -1017,17 +1017,40 @@ void MainWindow::processStreamingChunks()
         return;
     }
 
-    // Voice activity segmentation: wait for at least 1.0 s, then prefer a
-    // 220 ms silence boundary; cap a segment at 3.0 s to bound latency.
+    // Low-latency voice segmentation: allow short phrases from 0.55 s,
+    // close on 180 ms silence, and retain a 3 s hard cap as a safety net.
+    // Reject silence and very low-level background noise before spending an online STT request.
+    auto containsSpeech = [](const std::vector<float>& audio, int rate) {
+        if (audio.empty() || rate <= 0) return false;
+        const size_t frame = std::max<size_t>(1, static_cast<size_t>(rate * 0.02));
+        int activeFrames = 0;
+        int consecutiveActive = 0;
+        int longestRun = 0;
+        for (size_t pos = 0; pos + frame <= audio.size(); pos += frame) {
+            long double energy = 0.0;
+            for (size_t i = pos; i < pos + frame; ++i)
+                energy += static_cast<long double>(audio[i]) * audio[i];
+            const double rms = std::sqrt(static_cast<double>(energy / frame));
+            if (rms >= 0.008) {
+                ++activeFrames;
+                ++consecutiveActive;
+                longestRun = std::max(longestRun, consecutiveActive);
+            } else {
+                consecutiveActive = 0;
+            }
+        }
+        // At least 120 ms of audible activity, including a short continuous voiced run.
+        return activeFrames >= 6 && longestRun >= 3;
+    };
     auto takeVoiceSegment = [flushTail](const std::vector<float>& source, size_t& offset,
                                         int sampleRate, std::vector<float>& out) {
         if (offset >= source.size() || sampleRate <= 0) return false;
         const size_t available = source.size() - offset;
-        const size_t minSamples = static_cast<size_t>(sampleRate * 1.0);
+        const size_t minSamples = static_cast<size_t>(sampleRate * 0.55);
         const size_t maxSamples = static_cast<size_t>(sampleRate * 3.0);
-        const size_t silenceSamples = static_cast<size_t>(sampleRate * 0.22);
+        const size_t silenceSamples = static_cast<size_t>(sampleRate * 0.18);
         if (available < minSamples && !flushTail) return false;
-        if (available < static_cast<size_t>(sampleRate * 0.55)) {
+        if (available < static_cast<size_t>(sampleRate * 0.35)) {
             if (flushTail) offset = source.size();
             return false;
         }
@@ -1087,14 +1110,15 @@ void MainWindow::processStreamingChunks()
 
     sttStatus_->setText("온라인 음성인식 중 · 음성 구간 분석 후 의미가 형성된 부분을 번역합니다...");
     transcriptionThread_ = QThread::create([this, micSegment = std::move(micSegment), pcSegment = std::move(pcSegment),
-        hasMic, hasPc, accountId, apiToken, micLanguage, pcLanguage, micSource, pcSource, micTarget, pcTarget, micRate]() {
+        hasMic, hasPc, accountId, apiToken, micLanguage, pcLanguage, micSource, pcSource, micTarget, pcTarget, micRate, containsSpeech]() {
         struct Item { QString label; QString source; QString translated; QString error; };
-        auto process = [accountId, apiToken](const QString& label, const std::vector<float>& audio, int rate,
+        auto process = [accountId, apiToken, containsSpeech](const QString& label, const std::vector<float>& audio, int rate,
                            const QString& sttLanguage, const QString& sourceLanguage, const QString& targetLanguage) -> Item {
             Item item; item.label = label;
             if (audio.empty()) return item;
             auto cleanedAudio = audio;
             suppressBackgroundNoise(cleanedAudio, rate);
+            if (!containsSpeech(cleanedAudio, rate)) return item;
             const auto stt = cloudflareTranscribe(cleanedAudio, rate, accountId, apiToken, sttLanguage);
             item.source = stt.text;
             if (!stt.success) { item.error = stt.error; return item; }
@@ -1135,9 +1159,8 @@ void MainWindow::processStreamingChunks()
                     } else {
                         translatedText_->append(item.label + " 번역 실패/대기: " + item.error);
                     }
-                } else if (!item.error.isEmpty()) {
-                    sourceText_->append(item.label + " 인식 오류: " + item.error);
                 }
+                // Empty recognition (silence/no speech) is intentionally invisible in both panes.
             }
             // Release already processed samples so long conversations do not grow memory without bound.
             if (micStreamOffset_ > 0) {
@@ -1161,7 +1184,7 @@ void MainWindow::processStreamingChunks()
 
 void MainWindow::transcribeCapturedAudio()
 {
-    // All processing is automatic while recording in v0.9.1.
+    // All processing is automatic while recording in v0.9.2.
     statusBar()->showMessage("실시간 처리 모드에서는 별도 일괄 변환이 필요하지 않습니다.", 3000);
 }
 

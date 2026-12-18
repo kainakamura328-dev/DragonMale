@@ -1,4 +1,4 @@
-# Architecture — 0.9.1
+# Architecture — 0.9.2
 
 ## Capture
 - Microphone: Qt Multimedia QAudioSource → mono float buffer.

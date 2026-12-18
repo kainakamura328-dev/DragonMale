@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.9.2
+- Lower-latency voice segmentation: short phrases can close after 0.55 seconds with a 180 ms silence boundary; 3 seconds remains a hard maximum.
+- Add pre-STT speech-activity validation to avoid sending silence/very-low-level noise to Cloudflare.
+- Empty/no-speech recognition results are not appended to either transcript or translation pane.
+- Keep microphone and PC loopback processing concurrent within each submitted batch; no TTS added.
+
 ## 0.9.1 — Explicit bidirectional languages and noise reduction
 - Separate explicit selectors for the user's microphone language and the conversation partner's PC-audio language.
 - Microphone audio is transcribed in the user's selected language and translated into the partner's language.
