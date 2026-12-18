@@ -120,9 +120,13 @@ QPair<QString, QString> translateWithCloudflareAi(const QString& text, const QSt
         const QJsonObject result = root.value(QStringLiteral("result")).toObject();
         translated = result.value(QStringLiteral("translated_text")).toString();
         if (http == 429) error = QStringLiteral("Cloudflare AI 무료 사용량 또는 요청 제한에 도달했습니다. 유료 서비스로 전환하지 않습니다.");
-        else if (reply->error() != QNetworkReply::NoError || !root.value(QStringLiteral("success")).toBool())
-            error = QStringLiteral("Cloudflare AI 번역 오류 (HTTP %1): %2").arg(http)
-                .arg(root.value(QStringLiteral("errors")).toArray().value(0).toObject().value(QStringLiteral("message")).toString(reply->errorString()));
+        else if (reply->error() != QNetworkReply::NoError || !root.value(QStringLiteral("success")).toBool()) {
+            const QJsonArray errors = root.value(QStringLiteral("errors")).toArray();
+            const QString detail = errors.isEmpty()
+                ? reply->errorString()
+                : errors.at(0).toObject().value(QStringLiteral("message")).toString(reply->errorString());
+            error = QStringLiteral("Cloudflare AI 번역 오류 (HTTP %1): %2").arg(http).arg(detail);
+        }
         else if (translated.trimmed().isEmpty()) error = QStringLiteral("AI 번역 결과가 비어 있습니다.");
     }
     reply->deleteLater();
