@@ -46,6 +46,7 @@
 #include <QFileInfo>
 #include <QMetaObject>
 #include <QProcess>
+#include <QProgressDialog>
 #include <QNetworkAccessManager>
 #include <QNetworkRequest>
 #include <QNetworkReply>
@@ -726,6 +727,38 @@ void MainWindow::startMicrophone()
         statusBar()->showMessage("이전 녹음의 실시간 인식·번역이 끝날 때까지 기다려 주세요.", 5000);
         return;
     }
+    // First-run AI assets are downloaded by the EXE on this PC, never by CI.
+    const QString localRoot = QDir(qEnvironmentVariable("LOCALAPPDATA")).filePath("DragonMaleTranslate");
+    const QDir runtimeDir(QDir(localRoot).filePath("runtime/sherpa"));
+    const bool runtimePresent = QFileInfo::exists(runtimeDir.filePath("sherpa-onnx-c-api.dll")) || QFileInfo::exists(runtimeDir.filePath("sherpa-onnx.dll"));
+    const QString koTokens = QDir(localRoot).filePath("models/sherpa-onnx/ko/tokens.txt");
+    const QString enTokens = QDir(localRoot).filePath("models/sherpa-onnx/en/tokens.txt");
+    if (!runtimePresent || !QFileInfo::exists(koTokens) || !QFileInfo::exists(enTokens)) {
+        const QString installer = QDir(QCoreApplication::applicationDirPath()).filePath("setup/install_runtime_on_pc.ps1");
+        if (!QFileInfo::exists(installer)) {
+            QMessageBox::critical(this, QStringLiteral("AI 구성요소 설치 파일 없음"), QStringLiteral("setup/install_runtime_on_pc.ps1 파일을 찾지 못했습니다. 배포 폴더의 setup 폴더를 확인하세요."));
+            return;
+        }
+        QProgressDialog installDialog(QStringLiteral("이 PC에 Sherpa-ONNX와 한국어·영어 음성 모델을 다운로드하고 있습니다. 처음 한 번만 진행합니다."), QStringLiteral("취소"), 0, 0, this);
+        installDialog.setWindowTitle(QStringLiteral("DragonMale Translate 초기 설치"));
+        installDialog.setWindowModality(Qt::WindowModal); installDialog.setMinimumDuration(0); installDialog.show();
+        QProcess installerProcess; installerProcess.setProgram(QStringLiteral("powershell.exe"));
+        installerProcess.setArguments({QStringLiteral("-NoProfile"),QStringLiteral("-ExecutionPolicy"),QStringLiteral("Bypass"),QStringLiteral("-File"),installer});
+        installerProcess.setProcessChannelMode(QProcess::MergedChannels); installerProcess.start();
+        while (installerProcess.state() != QProcess::NotRunning) {
+            installerProcess.waitForReadyRead(150); const QString output = QString::fromLocal8Bit(installerProcess.readAll());
+            if (!output.isEmpty()) installDialog.setLabelText(QStringLiteral("PC에 AI 구성요소 설치 중...\n") + output.right(700));
+            QCoreApplication::processEvents();
+            if (installDialog.wasCanceled()) { installerProcess.kill(); installerProcess.waitForFinished(); break; }
+        }
+        const QString installLog = QString::fromLocal8Bit(installerProcess.readAll());
+        installDialog.close();
+        if (installerProcess.exitStatus() != QProcess::NormalExit || installerProcess.exitCode() != 0) {
+            QMessageBox::critical(this, QStringLiteral("AI 구성요소 설치 실패"), QStringLiteral("PC에서 다운로드 또는 설치가 실패했습니다. 네트워크를 확인하고 다시 시도하세요.\n\n%1").arg(installLog.right(2000)));
+            return;
+        }
+    }
+
     const QByteArray selectedId = audioDevice_->currentData().toByteArray();
     QAudioDevice device;
     bool found = false;
@@ -783,7 +816,7 @@ void MainWindow::startMicrophone()
     connect(sherpaPcThread_, &QThread::finished, sherpaPc_, &QObject::deleteLater);
     sherpaMicThread_->start(); sherpaPcThread_->start();
     const QMap<QString, QString> sherpaLanguageDirs{{"한국어", "ko"}, {"English", "en"}, {"日本語", "ja"}, {"中文", "zh"}, {"Deutsch", "de"}, {"Français", "fr"}, {"Español", "es"}, {"Nederlands", "nl"}};
-    const QString sherpaBaseDir = QCoreApplication::applicationDirPath() + QStringLiteral("/models/sherpa-onnx");
+    const QString sherpaBaseDir = QDir(qEnvironmentVariable("LOCALAPPDATA")).filePath("DragonMaleTranslate/models/sherpa-onnx");
     const QString sherpaMicDir = sherpaBaseDir + QLatin1Char('/') + sherpaLanguageDirs.value(inputLanguage_->currentText(), QStringLiteral("ko"));
     const QString sherpaPcDir = sherpaBaseDir + QLatin1Char('/') + sherpaLanguageDirs.value(outputLanguage_->currentText(), QStringLiteral("en"));
     QString sherpaError;

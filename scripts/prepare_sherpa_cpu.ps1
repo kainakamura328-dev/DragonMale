@@ -22,21 +22,26 @@ if (Test-Path $archive) { Remove-Item $archive -Force }
 New-Item -ItemType Directory -Force $downloadRoot | Out-Null
 Write-Host 'Sherpa-ONNX CPU SDK download starts now (the first C++ build has already succeeded).' -ForegroundColor Cyan
 $downloaded = $false
+$curl = (Get-Command curl.exe -ErrorAction SilentlyContinue).Source
+if (!$curl) { throw 'curl.exe is required on the Windows runner but was not found.' }
 for ($attempt = 1; $attempt -le 3; $attempt++) {
-  try {
-    Write-Host "SDK download attempt $attempt/3 ..."
-    $ProgressPreference = 'SilentlyContinue'
-    Invoke-WebRequest -Uri $url -OutFile $archive -TimeoutSec 600
-    if (!(Test-Path $archive) -or (Get-Item $archive).Length -lt 1MB) { throw 'Downloaded archive is missing or unexpectedly small.' }
+  Write-Host "SDK download attempt $attempt/3 (maximum 5 minutes; live progress enabled)..." -ForegroundColor Cyan
+  if (Test-Path $archive) { Remove-Item $archive -Force }
+  # curl.exe follows GitHub's release-asset redirect, shows transfer progress,
+  # and enforces a hard overall timeout (unlike a potentially stalled web request).
+  & $curl --fail --location --show-error --progress-bar `
+    --connect-timeout 30 --max-time 300 `
+    --retry 0 --output $archive $url
+  $curlExit = $LASTEXITCODE
+  if ($curlExit -eq 0 -and (Test-Path $archive) -and (Get-Item $archive).Length -gt 1MB) {
     $downloaded = $true
     break
-  } catch {
-    Write-Warning "Download attempt failed: $($_.Exception.Message)"
-    if (Test-Path $archive) { Remove-Item $archive -Force }
-    if ($attempt -lt 3) { Start-Sleep -Seconds (5 * $attempt) }
   }
+  Write-Warning "SDK download attempt $attempt failed (curl exit=$curlExit). Removing partial archive."
+  if (Test-Path $archive) { Remove-Item $archive -Force }
+  if ($attempt -lt 3) { Start-Sleep -Seconds (5 * $attempt) }
 }
-if (!$downloaded) { throw 'Sherpa-ONNX SDK download failed after 3 attempts. No model download was started.' }
+if (!$downloaded) { throw 'Sherpa-ONNX SDK download failed after 3 attempts. Each attempt is limited to 5 minutes. No model download was started.' }
 
 try {
   tar -xjf $archive -C $downloadRoot
